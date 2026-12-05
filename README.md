@@ -136,14 +136,25 @@ than useless for the *second* wait at `0x800A71D8`, which wants that bit **high*
 measured `0xFF` the init runs on: `0x80002214`, the measured return address, at step 173.6 M, then the
 2D init `0x8000225C` -> `0x80050A28`.
 
-**Where it stops now: the 2D init's CG assert.** `0x80050AE4` calls `0x8000A980`, an assert:
-`0x8000590C` -> `0x800062D0` clears and uploads `0x8000` halfwords into CG shared RAM, then
-`0x80004590` toggles bit 7 of the host shadow at `0x80250330` and compares it with the byte at
-`0x780C0003`. `probe191` shows what the machine has there: lane 1 reads a constant `0x80` (DSP status)
-and lane 3 moves through `0x82 0xEC 0x80 0x00` during frames 488-532 while the host writes only lane 2
-- the CG board's DSP is answering the handshake. The engine has no CG host model, so the comparison at
-`0x800064B8` fails and the run spins in the assert's `udelay` at `0x8000A9AC`. `0x800022B4` is
-therefore still not reached, and this time the gap is a device, not a path.
+**Where it stops now: inside the CG init's handshake.** The path up to the 2D init is unchanged and
+now runs one step further: `0x8000590C`'s gate passes it on. That gate is `lbz r5,0xB(r5)` on
+`*(r2+4)` then `andi. r5,r5,0xC0` (`bne 0x80005990` at `0x8000597C`): when the byte is clear the
+routine returns 1 at `0x80005984` without running the CG init at all, which is what failed the assert
+before this work. `probe194` measures the byte at **`0xC0`** on the machine (`p4 = 0x80250004`), so the
+CG init does run, and the engine now holds `0xC0` there too and enters `0x80005990`.
+
+The `0x800062D0` that follows clears and uploads `0x8000` halfwords into CG shared RAM (`probe193`
+reads `+0x10 = 0x000306F9`, `+0x18 = 0x78000000` in the block at `0x8025030C` on the machine; the
+engine's block was all zero before this work), then hands over to the `0x80004590` exchange with
+`arg2 = 0x7F`, and the first attempt returning `>= 0x10000000` at `0x80006434` sends it to the error
+epilogue at `0x800064DC`, which is where the engine now stops. The remaining gap is that exchange's
+acknowledgement: the host writes `shadow|0x7F` into lane 3 (`stb r5,-0x7EBD(r29)` at `0x80004614`), and
+the next call compares lane 3 with the newly toggled shadow. `probe191`/`probe193` measure lane 3 at
+`0x00` at rest and `0x80`/`0x00` from frame 490 on, with `0x82`/`0xEC` across the load itself, and
+lane 1 constant `0x80`; the engine's latch model reproduces the bit but the host's `0x7F` write clears it
+again, so the two still do not coincide and `0x800022B4` is not reached. That is a device question
+(the CG board's DSP side of the mailbox), not a path one, and it is not yet measured finely enough to
+model honestly.
 
 That target is measured, not assumed: `probe173` follows the machine's own `PC` and finds it reaching
 `0x800022B4` and staying there in the main loop (`PC` alternating `0x800022B4` and `0x8008A720`, the

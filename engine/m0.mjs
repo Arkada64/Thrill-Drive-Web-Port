@@ -214,6 +214,16 @@ console.log(`[m0] pc=0x${(cpu.pc >>> 0).toString(16)}  lr=0x${(cpu.lr >>> 0).toS
 console.log(`[m0] r3=0x${cpu.r(3).toString(16)} r6=0x${cpu.r(6).toString(16)} r7=0x${cpu.r(7).toString(16)} r8=0x${cpu.r(8).toString(16)} r9=0x${cpu.r(9).toString(16)} r12=0x${cpu.r(12).toString(16)}`);
 console.log(`[m0] r28=0x${cpu.r(28).toString(16)} r29=0x${cpu.r(29).toString(16)} r30=0x${cpu.r(30).toString(16)} cr=0x${(cpu.cr >>> 0).toString(16)} tb=${cpu.tb}`);
 if (hitStop) {
+  // M0_DUMP=<addr>,<addr>: print eight words at each address, to read the state a compare depends
+  // on (pointers and flags) rather than guessing them.
+  for (const s of (process.env.M0_DUMP || '').split(',').filter(Boolean)) {
+    const base = Number(s);
+    let line = '';
+    for (let i = 0; i < 8; i++) {
+      line += `0x${bus.read32((base + 4 * i) >>> 0).toString(16)} `;
+    }
+    console.log(`[m0] dump 0x${base.toString(16)}: ${line.trim()}`);
+  }
   let line = '';
   for (let i = 0; i < 32; i++) {
     line += `r${i}=0x${cpu.r(i).toString(16)} `;
@@ -221,7 +231,8 @@ if (hitStop) {
   }
 }
 console.log(`[m0] watched hits: ${[...hits.entries()].map(([a, n]) => `0x${a.toString(16)}x${n}`).join(' ') || 'none'}`);
-console.log(`[m0] sysreg port reads ${bus.reads7d00}, watchdog kicks ${bus.watchdogWrites}, LEDs 0x${bus.led.toString(16)}, CG comm 0x${bus.comm.toString(16)}`);
+console.log(`[m0] sysreg port reads ${bus.reads7d00}, watchdog kicks ${bus.watchdogWrites}, LEDs 0x${bus.led.toString(16)}`);
+console.log(`[m0] CG comm: host command 0x${bus.cgCommand.toString(16)}, DSP ack 0x${(bus.cgAck & 0x80).toString(16)} (lane 1 reads 0x80)`);
 console.log(`[m0] LAN board: ${bus.lanBytes} bytes uploaded, last byte 0x${bus.lanByte.toString(16)}, command 0x${bus.lanCommand.toString(16)}`);
 console.log(`[m0] unmapped reads: ${bus.top(bus.unmappedReads) || 'none'}`);
 console.log(`[m0] unmapped writes: ${bus.top(bus.unmappedWrites) || 'none'}`);
