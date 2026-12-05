@@ -99,16 +99,24 @@ tests its MSB. The boot's own table at `0x8023F330` lists the fifteen addresses 
 routine raises bit 6 of `0x7D010004`, cleared by the `0x80` pulse it writes to `0x7D040020` - both LAN
 routines return 0 and the engine uploads 58,980 bytes (2 x 29,490).
 
-**Still short of the target.** With the upload fixed a long run of POST checks that used to fail now
-pass (`0x59`, `0x62`-`0x67`, `0x71`-`0x7E`), and the address the boot finally halts from moved from
-`0x800A9E70` to `0x800AA0F4`. What still fails is the LAN register self-test at `0x800A8484`: it walks
-that fifteen-entry table once per pass, writing `r29 + i` into each address and comparing the
-read-back, and the engine's block model still reports mismatches (bits 0-2 of `r31`, i.e. checks
-`0x30`-`0x32`), which records error `0x30` and ends the boot at `0x800A9C70`. `probe181` shows the
-block's rest state on the machine is not zero - a counter in offset 2, `0x55 0x55` at 6/7, `0xFF` at
-3, a `0x04`/`0x08` heartbeat at 0x0B, `0x30` at 1 and `0x01 FC` at 0x1B/0x1C - so the remaining work
-is that board's register semantics, which frame sampling cannot pin down. `0x800022B4` is therefore
-still not reached.
+**The block echoes, and reading it clears the flag.** `probe182` read the port from inside its own
+write tap and the 29,490-byte transfer collapsed to **1,681** writes, so a read of `0x7D050000`
+consumes the ready bit and the guest's write of the next byte is what arms it again; that is also why
+the self-test compares its read-back with `andi. 0x7F`. Modelling the block as a register file that
+returns what was written, with the transfer flag only on offset 0, makes the routine's whole code-0
+echo loop pass: the engine's former `0x800A857C` mismatches (every echoed address) are gone. `probe181`
+gives the rest state the board itself leaves - `0xFF` at offset 3, `0x55 0x55` at 6/7, `0x06` at 9, a
+counter at 2 - and `probe183` reads those registers per access during the test.
+
+**Still short of the target.** `0x800A8484` now fails only on two entries it never writes: offset 6
+(code 4), which the check compares with `r29+3`, and offset 9 (code 6). `probe183` shows the machine's
+board holds `0x55` and `0x06` there throughout, i.e. the machine cannot be satisfying those two
+comparisons either - and that agrees with the write counts: `probe183` sees the machine make **29,492**
+writes in total (one 29,490-byte transfer plus the two `0x7D050004` stores of a single `0x800A8740`
+call), where the engine makes two full transfers plus ~70,000 self-test writes. So the machine runs one
+upload and never runs that loop, while the engine runs two uploads and the loop; the fork to chase is
+upstream of the block, not its semantics. `0x800022B4` is therefore still not reached, and the boot
+still ends at `0x800A9C70` with error `0x30` (checks `0x30`-`0x32`).
 
 That gap is the missing board, not the boot code: `probe173` follows the machine's own `PC` and finds
 it reaching `0x800022B4` and staying there in the main loop (`PC` alternating `0x800022B4` and

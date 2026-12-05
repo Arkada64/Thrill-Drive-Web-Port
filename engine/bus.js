@@ -48,6 +48,12 @@ export class Bus {
     this.lanCommand = 0;
     this.lanBusy = 0;
     this.lanReg = new Uint8Array(0x20);
+    this.lanArmed = new Uint8Array(0x20);
+    // probe181's rest state at frame 250, before the boot touches the block: the board holds
+    // 0xFF at offset 3, 0x55 0x55 at 6/7 and 0x06 at 9, and offset 0 already has its pending bit
+    // set - which is what the first ready wait of the firmware upload reads.
+    this.lanReg[3] = 0xff; this.lanReg[6] = 0x55; this.lanReg[7] = 0x55; this.lanReg[9] = 0x06;
+    this.lanArmed[0] = 1;
     // The CPU's timebase, needed by the time-varying ports below. The runner points this at the
     // core's counter once both exist; before that the clock reads zero.
     this.timebase = () => 0;
@@ -117,10 +123,17 @@ export class Bus {
     // 0x00 once it was idle, which is also what the boot's own verification expects of this address.
     // So the bit is a transfer flag: set by a byte write, cleared when the board command at
     // 0x800A887C writes 0x80 to 0x7D040020.
+    // Every register echoes the byte last written to it, which is what the boot's own table test at
+    // 0x800A8484 verifies (it writes r29+i and compares the read-back). Offset 0 additionally
+    // carries the transfer flag while the firmware upload is running: probe179 read 0x80 there for
+    // the whole 29,490-byte transfer and 0x00 at rest, and probe182 found that a read *clears* that
+    // flag (its own reads inside the write tap collapsed the transfer to 1,681 writes), so the guest
+    // re-arms it by writing the next byte.
     if (a >= 0x7d050000 && a < 0x7d050020) {
       const off = a & 0x1f;
-      // Offset 0 carries the transfer flag on top of whatever the board holds there.
-      return off === 0 && this.lanBusy ? (this.lanReg[0] | 0x80) : this.lanReg[off];
+      const v = (off === 0 && this.lanBusy) ? (this.lanReg[0] | 0x80) : this.lanReg[off];
+      this.lanArmed[off] = 0;
+      return v;
     }
     if (a >= 0x7d010000 && a < 0x7d060000) return this.nvram[a - 0x7d010000] | 0;
     if (a >= 0x78000000 && a < 0x78010000) return this.shared[a - 0x78000000];
@@ -166,7 +179,7 @@ export class Bus {
     if (a >= 0x7d050000 && a < 0x7d050020) {
       const off = a & 0x1f;
       this.lanReg[off] = v;
-      if (off === 0) { this.lanByte = v; this.lanBytes += 1; }
+      if (off === 0) { this.lanByte = v; this.lanBytes += 1; this.lanArmed[0] = 1; }
       return;
     }
     if (a >= 0x7d040000 && a < 0x7d040100) {
