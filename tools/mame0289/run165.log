@@ -1,0 +1,3 @@
+[p165] f100 flush_entry_seen=false
+[p165] f200 flush_entry_seen=false
+[p165] flush entry pc=80053E08 lr=800539D8 r3=8017F108 count=[r3]=00004000

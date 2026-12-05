@@ -66,10 +66,24 @@ export class Bus {
   }
 
   read16(a) {
+    a >>>= 0;
+    const o = (a - RAM_BASE) >>> 0;
+    if (o <= RAM_SIZE - 2) {
+      const r = this.ram;
+      return ((r[o] << 8) | r[o + 1]) >>> 0;
+    }
     return ((this.read8(a) << 8) | this.read8(a + 1)) >>> 0;
   }
 
   read32(a) {
+    a >>>= 0;
+    // Every instruction fetch is a 32-bit RAM read, so RAM gets its own path instead of four
+    // read8 calls; the boot spends hundreds of millions of steps and this is most of the cost.
+    const o = (a - RAM_BASE) >>> 0;
+    if (o <= RAM_SIZE - 4) {
+      const r = this.ram;
+      return ((r[o] << 24) | (r[o + 1] << 16) | (r[o + 2] << 8) | r[o + 3]) >>> 0;
+    }
     return ((this.read8(a) << 24) | (this.read8(a + 1) << 16) | (this.read8(a + 2) << 8) | this.read8(a + 3)) >>> 0;
   }
 
@@ -92,11 +106,24 @@ export class Bus {
   }
 
   write16(a, v) {
+    a >>>= 0;
+    const o = (a - RAM_BASE) >>> 0;
+    if (o <= RAM_SIZE - 2) {
+      this.ram[o] = v >>> 8; this.ram[o + 1] = v;
+      return;
+    }
     this.write8(a, v >>> 8);
     this.write8(a + 1, v);
   }
 
   write32(a, v) {
+    a >>>= 0;
+    const o = (a - RAM_BASE) >>> 0;
+    if (o <= RAM_SIZE - 4) {
+      const r = this.ram;
+      r[o] = v >>> 24; r[o + 1] = v >>> 16; r[o + 2] = v >>> 8; r[o + 3] = v;
+      return;
+    }
     this.write8(a, v >>> 24);
     this.write8(a + 1, v >>> 16);
     this.write8(a + 2, v >>> 8);

@@ -241,7 +241,10 @@ export class PPC403 {
       case 45: return this.storeInt(w, 2, true);
       case 46: { // lmw
         const rt = (w >>> 21) & 31, ra = (w >>> 16) & 31;
-        let addr = (ra === 0 ? 0 : this.r(ra)) >>> 0;
+        // D-form: EA = (RA|0) + EXTS(D), the same displacement every other D-form load uses.
+        // Ignoring it made `lmw r27,-0x14(r1)` read from r1 and so restore r29 from the caller's
+        // LR slot; that is the 0x80002624 the boot passed to the pattern filler as a count.
+        let addr = (((ra === 0 ? 0 : this.r(ra)) + sext(w & 0xffff, 16))) >>> 0;
         for (let i = rt === 0 ? 1 : rt; i < 32; i++) {
           this.setR(i, this.bus.read32(addr));
           addr = (addr + 4) >>> 0;
@@ -250,7 +253,7 @@ export class PPC403 {
       }
       case 47: { // stmw
         const rs = (w >>> 21) & 31, ra = (w >>> 16) & 31;
-        let addr = (ra === 0 ? 0 : this.r(ra)) >>> 0;
+        let addr = (((ra === 0 ? 0 : this.r(ra)) + sext(w & 0xffff, 16))) >>> 0;
         for (let i = rs === 0 ? 1 : rs; i < 32; i++) {
           this.bus.write32(addr, this.r(i));
           addr = (addr + 4) >>> 0;
@@ -504,6 +507,7 @@ export class PPC403 {
       case 215: this.bus.write8((a + b) >>> 0, this.r(rt)); return;  // stbx
       case 407: this.bus.write16((a + b) >>> 0, this.r(rt)); return; // sthx
       case 439: { const addr = (a + b) >>> 0; this.bus.write16(addr, this.r(rt)); this.setR(ra, addr); return; } // sthux
+      case 247: { const addr = (a + b) >>> 0; this.bus.write8(addr, this.r(rt)); this.setR(ra, addr); return; }  // stbux
       case 20: this.setR(rt, this.bus.read32((a + b) >>> 0)); return; // lwarx (no reservation model)
       case 150: { // stwcx.
         this.bus.write32((a + b) >>> 0, this.r(rt));
