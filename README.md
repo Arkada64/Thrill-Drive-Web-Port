@@ -231,9 +231,9 @@ the program. `probe204` then reads the SHARC's own `R8` at frame 525 and after: 
 value the host's loop produces, with `I15` walking `0x20282` -> `0x2028C` in the checksum window. So the
 DSP's checksum and the host's block sum agree, and for `r23 = 0x2FCC9` the two bytes are `0x49` and
 `0x79` (`0x3CC9` assembled). `engine/bus.js` computes them from its own block (`cgBlockSum`, a real sum of
-the 0x1500 halfwords the host adds) instead of holding constants, and reads `0x49` then `0xF9` at exactly
-the exchange counts the guest asks at - the same two seven-bit fields, the second carrying the handshake
-bit 7 the wait checks (below). The `probe199` dump sums to `0x2FD49`, `0x80` higher, only because
+the 0x1500 halfwords the host adds) instead of holding constants, and reads `0x49` then `0xF9` in answer to the two exchanges the guest's
+own byte sequence asks for - the same two seven-bit fields, the second carrying the handshake bit 7 the
+wait checks (below). The `probe199` dump sums to `0x2FD49`, `0x80` higher, only because
 it was taken at frame 490 - before that re-download - and its word at `0x20319` carries the `0x80` the
 interrupt handler at `0x200AC` stores there.
 
@@ -243,11 +243,22 @@ until `(shadow ^ byte)` bit 7 is clear - a level check on the whole mailbox byte
 at `0x800064AC` masks that bit off. The sender's toggled `USTAT1` bit is what supplies it, and it
 alternates with the shadow, so leaving it clear left the first call matching (its shadow reaches `0x00`)
 and the second call spinning through all six waits to `0x20000000`, which `0x800064A4`'s `bge` treats as
-the error path. `engine/bus.js` now carries the bit from the DSP's own rule - `0x20087`/`0x2008A` mask the
-host's byte with `R14` and `BTGL` it, so the answer's bit 7 is the host's last mailbox bit 7 inverted -
-which is why the engine reads `0x49` and then `0xF9`: the same data fields (`0x49`, `0x79`), the second
-with its handshake bit set. The trace shows one wait per call, `0x800064AC` assembling `0x3CC9`, and the
+the error path. `engine/bus.js` now follows the guest's own shadow, which every loop exchange writes in its byte
+(`0x80004614` stores `shadow | arg2`): `0x80004590` toggles that shadow at `0x800045B8` before the read it
+compares, so the byte it reads back has to carry the *next* shadow, while a command's caller toggles it
+before sending and `0x8000466C` reads afterwards, so the status carries the shadow it toggled to. That is
+why the engine reads `0x49` and then `0xF9`: the same data fields (`0x49`, `0x79`), the second with its
+handshake bit set. The trace shows one wait per call, `0x800064AC` assembling `0x3CC9`, and the
 `beq` at `0x800064B8` taken with `r3 = 0x3CC9 = r23 & 0x3FFF`, so `0x800062D0` returns 0 there.
+
+Which of those three answers the DSP gives is decided by the exchange the guest is making, not by how
+many writes came before, so a second CG init behaves like the first: a write whose low seven bits are 0
+(the seed at `0x80006310`, the byte the routine read back) enters the loop, `arg2` walking `0x7F` down to
+`0` gives the iteration index `0x80 - arg2`, the write with `arg2 = 0` and the one after it are the two
+checksum bytes, and any other write is a command answered with the idle status byte. `engine/bus.js`
+stores each answer at the write and tracks the `arg2` the loop needs next, so a run that does not continue
+the guest's countown leaves the loop rather than being taken for an iteration, and the phases never depend
+on a running total.
 
 Past the compare the run is out of the mailbox and into the rest of the CG bring-up (`0x80005990`):
 `0x800059C4` runs `0x80002A44` - the program re-download `probe202` sees fill the block at frame 533 -

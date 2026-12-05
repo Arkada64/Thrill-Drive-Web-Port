@@ -49,13 +49,30 @@ export class Bus {
     // Lane 1 is a constant and lane 2 is zero on the read side.
     this.cgCommand = 0;
     // The DSP's byte as measured at the init: 0x00 until frame 487, 0x82 from frame 488 (probe197/198).
+    // Each host write to this lane is one exchange and stores the DSP's answer here, so the guest's
+    // reads only take it. Which exchange it is comes from the guest's own byte, not from a count:
+    //   * 0x800062F4-0x80006310 reads this byte, keeps its bit 7 and writes that back - the entry to
+    //     the 0x20086 loop, whose first stored byte is index 0;
+    //   * the 0x80 link-test calls at 0x8000642C write `shadow | arg2` with `arg2` walking 0x7F down to
+    //     0, so the loop's iteration index is `0x80 - arg2`, which is what 0x80004624 demands;
+    //   * the loop's last write (arg2 = 0) and the call after it are the sender's two checksum bytes
+    //     (0x20096-0x200A5), packed back at 0x800064AC as `(b2 & 0x7F) << 7 | (b1 & 0x7F)`;
+    //   * anything else is a command (0x0D/0x0E/0x0F), answered with the idle status byte 0x00/0x80
+    //     probe197 measured, whose low bits are zero as 0x8000466C requires.
+    // cgExpect is the arg2 the loop's next iteration needs, so a write that does not continue the
+    // guest's own run leaves the loop instead of being taken for an iteration. That is what keeps a
+    // repeated CG init working: it re-enters through the same 0x80006310 write, which this model
+    // recognises from the byte rather than from how many writes came before.
     this.cgLane3 = 0x82;
-    // Exchanges the DSP's loop has stored since it entered 0x20086; its LCNTR is 0x80, so the index
-    // wraps there and the byte rests at 0x00/0x80 rather than counting on.
-    this.cgCount = 0;
-    // The host's own byte as last stored into the mailbox (`m_dsp_comm_ppc`). The DSP answers with
-    // its bit 7 inverted (0x20087-0x2008A), so this is what decides the answer's handshake bit.
-    this.cgHost = 0;
+    this.cgPhase = 0;
+    this.cgExpect = 0x7f;
+    // Bit 7 of every answer is the shadow the guest will compare it against, and the DSP's echo that
+    // 0x20087-0x2008A derive from the host's byte. The two guest protocols place the read differently:
+    // 0x80004590 toggles its shadow at 0x800045B8 *before* the read it checks and stores afterwards, so
+    // the byte it reads back carries the next shadow, while 0x8000466C reads after a command and wants
+    // the shadow the caller toggled to. Both are the guest's shadow, and every loop exchange carries it
+    // in the byte it writes, so the model follows it there instead of inventing a phase of its own.
+    this.cgShadow = 0x80;
     this.unmappedReads = new Map();
     this.unmappedWrites = new Map();
     this.reads7d00 = 0;
@@ -255,41 +272,9 @@ export class Bus {
       const off = a & 3;
       if (off === 1) return 0x80;
       if (off === 2) return 0x00;
-      // The DSP's byte: what the loop above last stored, advanced one step per host write - except
-      // for the two reads the host makes after the loop, which carry its checksum (below).
-      if (off === 3) {
-        // The loop's 0x80 exchanges are done once the host has made 0x81 writes (the shadow write at
-        // 0x80006310 is the first). The program then leaves 0x20086 for 0x20096-0x200A5, which sums
-        // 0x380 program words from 0x20000 into R8 and sends bits 0-6 and then 7-13 through the sender
-        // at 0x20046; the host's two following calls (0x8000646C/0x800064A0, both with arg1 = arg2 =
-        // 0) read those two pieces and 0x800064AC packs them back as `(b2 & 0x7F) << 7 | (b1 & 0x7F)`.
-        // The sum is the host's own: 0x80006390 adds 0x1500 halfwords of the block at 0x78000000,
-        // which holds one program byte per halfword, so both sides add the same bytes - probe204 reads
-        // R8 = 0x2FCC9 on the machine, the value the engine's block gives here.
-        //
-        // Bit 7 is not free. It is the same inverted echo the loop's answers carry - `R1 = R1 AND R14`
-        // then `BTGL R1 BY 7` at 0x20087/0x2008A, and the sender at 0x20046 ORs its toggled USTAT1 bit
-        // into every byte it hands over - and the host checks it *before* the packing at 0x800064AC
-        // masks it off: `0x800045F4`-`0x80004608` spin until (shadow ^ byte) bit 7 is clear, with the
-        // shadow toggled once per call (0x800045C4). So the first checksum byte must answer the bit 7
-        // of the host's last loop write and the second the bit 7 of the write that call made. Leaving
-        // it clear passed the first call (its shadow reaches 0x00) and spun the second through all six
-        // waits, because its shadow reaches 0x80 - the byte's data bits were right and the handshake
-        // bit was wrong.
-        if (this.cgCount === 0x81 || this.cgCount === 0x82) {
-          const s = this.cgBlockSum();
-          const echo = (this.cgHost ^ 0x80) & 0x80;
-          return (this.cgCount === 0x81 ? s & 0x7f : (s >>> 7) & 0x7f) | echo;
-        }
-        // Past the checksum the DSP has left 0x20086, and its mailbox carries the idle status byte
-        // probe197 measured from frame 490 on: 0x00/0x80 alternating frame by frame, i.e. the echo
-        // bit and no data bits. 0x8000466C is the routine that reads it after a command: it waits for
-        // (shadow ^ byte) bit 7 to clear and then requires `byte & 0x7F == 0` (0x800046D4-0x800046DC),
-        // returning 3 from its caller 0x80005A24 if either fails. Continuing the loop's index here
-        // fails that check with the command's own sequence position (0x83).
-        if (this.cgCount > 0x82) return (this.cgCount & 1) << 7;
-        return this.cgLane3 & 0xff;
-      }
+      // The DSP's byte is whatever its own last exchange stored (the write side below decides the
+      // phase); a read never advances it.
+      if (off === 3) return this.cgLane3 & 0xff;
       return this.cgCommand;
     }
     if (a >= 0x74000000 && a < 0x74080000) return 0;
@@ -363,25 +348,50 @@ export class Bus {
     if (a >= 0x780c0000 && a < 0x780c0004) {
       const off = a & 3;
       if (off === 0) { this.cgCommand = v; return; }
-      // One host write is one exchange of the DSP's loop. The store at 0x2008D comes before
-      // `R1 = R1 XOR R14` (0x20093, R14 = 0x80 from probe200) and `R1 = R1 + 1` (0x20094), so the byte
-      // the host reads back is the loop's iteration index with its parity in bit 7 - see the read side
-      // for the listing and the host half that depends on it.
+      // One host write is one exchange, and the guest's byte says which one it is (see cgPhase above).
+      // The DSP's answer is stored here, so the guest's reads - the handshake compare at 0x80004610 and
+      // the two checksum reads - simply take it.
       if (off === 3) {
-        // The DSP's answer, from the loop at 0x20086-0x20095 as the entry sets it up (0x2007D-0x20086):
-        // M0 = 0 so `DM(I0, M0)` is the mailbox itself, R14 = 0x80, R1 = host & R14 and then
-        // R1 = BTGL R1 BY 7. The DO loop stores R1 at 0x2008D *before* `R1 = R1 XOR R14` (0x20093) and
-        // `R1 = R1 + 1` (0x20094), so over one entry the stored bytes are 0x00, 0x81, 0x02, 0x83, ... :
-        // the low 7 bits are the iteration index and bit 7 its parity. `LCNTR = 0x80, DO (0x20095)` ends
-        // the entry after 0x80 iterations, at which point the index wraps - which is why the byte rests
-        // at 0x00/0x80 (probe197) instead of counting on. That is also exactly what 0x8000642C asks for
-        // as it walks arg1 up against `(shadow^0x80)|arg1`.
-        this.cgHost = v & 0xff;
-        // The index comes from the count's low seven bits, so it wraps at the LCNTR's 0x80 without the
-        // count itself wrapping - a wrapped count would make the checksum reads at 0x81/0x82 fire again.
-        const n = this.cgCount & 0x7f;
-        this.cgLane3 = (n | ((n & 1) << 7)) & 0xff;
-        this.cgCount += 1;
+        const arg = v & 0x7f;
+        let data;
+        if (this.cgPhase === 1) {
+          if (arg !== 0 && arg === this.cgExpect) {
+            // the next iteration of the loop entered at 0x20086: its index is the guest's own countdown
+            // (stored at 0x2008D before the increment at 0x20094), and the byte carries the shadow, so
+            // the answer carries the one the guest's next toggle reaches
+            this.cgShadow = v & 0x80;
+            data = ((0x80 - arg) & 0x7f) | ((~this.cgShadow) & 0x80);
+            this.cgExpect = arg - 1;
+          } else if (arg === 0 && this.cgExpect === 0) {
+            // `arg2 = 0` closes the loop (LCNTR = 0x80 spent): the sender's first byte is the sum's bits
+            // 0-6, and its second, bits 7-13, answers the exchange after this one
+            this.cgShadow = v & 0x80;
+            data = (this.cgBlockSum() & 0x7f) | ((~this.cgShadow) & 0x80);
+            this.cgPhase = 2;
+          } else {
+            // not the iteration the guest's run is on, so the loop is not running: answer as a command
+            this.cgPhase = 0;
+            this.cgShadow ^= 0x80;
+            data = this.cgShadow;
+          }
+        } else if (this.cgPhase === 2) {
+          this.cgShadow = v & 0x80;
+          data = ((this.cgBlockSum() >>> 7) & 0x7f) | ((~this.cgShadow) & 0x80);
+          this.cgPhase = 0;
+        } else if (arg === 0) {
+          // 0x80006310 stores the byte it read at 0x800062F4, bit 7 only, back into the mailbox: the
+          // loop's entry, whose first stored byte is index 0
+          this.cgShadow = v & 0x80;
+          data = (~this.cgShadow) & 0x80;
+          this.cgPhase = 1;
+          this.cgExpect = 0x7f;
+        } else {
+          // a command (0x0D/0x0E/0x0F ...): the DSP's status byte has no data bits, which is what
+          // 0x8000466C requires of it, and its caller toggled the shadow before sending
+          this.cgShadow ^= 0x80;
+          data = this.cgShadow;
+        }
+        this.cgLane3 = data & 0xff;
         return;
       }
       return;
