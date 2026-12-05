@@ -8,6 +8,10 @@
 -- wait are done. This logs every write to lane 0, to lane 3 and to the shadow byte, with frame, PC and
 -- data, and samples lane 3, the shadow and the PC once a frame so the two sides can be paired.
 --
+-- Only the two comm taps can be trusted: RAM taps do not fire on this board (probe193 watched the same
+-- shadow byte change under a read tap that never fired), so a silent shadow tap here means the shadow
+-- is unobserved, not unwritten. The lane taps do fire - they catch the boot's 7 lane-0 writes.
+--
 --   ./mame.exe thrilldgkk -video none -sound none -nowindow -seconds_to_run 120 \
 --     -autoboot_script probe195.lua > run195.log 2>&1
 

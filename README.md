@@ -146,20 +146,25 @@ CG init does run, and the engine now holds `0xC0` there too and enters `0x800059
 The `0x800062D0` that follows clears and uploads `0x8000` halfwords into CG shared RAM (`probe193`
 reads `+0x10 = 0x000306F9`, `+0x18 = 0x78000000` in the block at `0x8025030C` on the machine; the
 engine's block was all zero before this work), then hands over to the `0x80004590` exchange with
-`arg2 = 0x7F`, and the first attempt returning `>= 0x10000000` at `0x80006434` sends it to the error
-epilogue at `0x800064DC`, which is where the engine now stops. **The exchange is now measured across the whole run, and the ack it was missing is the DSP's byte.**
+`arg2 = 0x7F`; a first attempt returning `>= 0x10000000` at `0x80006434` takes the error epilogue at
+`0x800064DC`, which is where the engine stops.
+
+**The exchange, measured over the whole run.**
 `probe195` taps lane 0, lane 3 and the shadow separately across the init; `probe196` keeps the lane taps
 to frame 3000 - well past the main loop at 597, so no truncated window can explain the result - and
 counts every hit per lane and per PC. Over all 3000 frames the register takes **7 writes in total, all
 to lane 0** (`80006970`, `8000699C`, `80006794`, `80054230` and the watchdog routine's PCs), all at
 frames 213-215, and **none** to lane 1, lane 2 or lane 3. So the host performs neither the loader's
-`sth` at `0x800063D4`/`0x800063E8` nor the handshake's `stb` at `0x80004614`, and the 0x80 ack an
-earlier revision of `engine/bus.js` raised on a `0x1100` lane-0 write described a store the machine
-never makes. It has been removed; lane 3 is now the host's own latch and nothing else. Lane 3 is demon-
-strably the board's: it keeps changing with no write to it, `0x82`/`0xEC` at the init and then
-`0x00`->`0x80`->`0x00` every ~2 frames from frame 591 (`probe196` logs each step). The shadow remains a
-blind spot - RAM taps do not fire on this board, `probe193`'s read tap on that byte missed while its
-value changed - so that tap is a control, not evidence.
+`sth` at `0x800063D4`/`0x800063E8` nor the handshake's `stb` at `0x80004614`: those stores exist in the
+image but never run, which is why no ack can be inferred from them. (An earlier revision of
+`engine/bus.js` did exactly that and has been reverted to a plain lane-3 latch.) Lane 3 is the board's:
+it keeps changing with no write to it, `0x82`/`0xEC` at the init and then `0x00`->`0x80`->`0x00` every
+~2 frames from frame 591 (`probe196` logs each step).
+
+**The shadow byte at `0x80250330` stays unobserved, not unwritten.** RAM taps do not fire on this board
+- `probe193`'s read tap on that same byte missed while its value changed - so the shadow tap in probes
+195/196 shows nothing either way. What the write taps do establish is narrow and sufficient: the lane 0
+and lane 3 stores listed above are absent from the whole run.
 
 With that heuristic gone the failure is a single value, and it is measurable. `0x800062D0` seeds the
 shadow from lane 3 (`and r4,r4,0x80` at `0x800062FC`), and `0x80004590` then compares lane 3 with the
@@ -172,8 +177,9 @@ there. Everything before that matches: the engine's own dump at `0x80006314` rea
 and `+0x18 = 0x78000000` in the block at `0x8025030C`, exactly `probe193`'s machine values.
 
 `0x800022B4` is therefore **not** reached, and what is missing is precisely the CG board's DSP byte:
-nothing the host does in frames 480-600 puts a value in lane 3, and the `0x82`/`0xEC`/`0x80`/`0x00`
-sequence, about one value per frame, is generated inside the board. Modelling it from the frame samples
+nothing the host writes in 3000 frames puts a value in lane 3 - the whole run's comm traffic is those
+seven lane-0 bytes at frames 213-215 - and the `0x82`/`0xEC`/`0x80`/`0x00` sequence, about one value
+per frame, is generated inside the board. Modelling it from the frame samples
 would mean inventing that timing, so the engine leaves the DSP side unmodelled and stops here.
 
 That target is measured, not assumed: `probe173` follows the machine's own `PC` and finds it reaching

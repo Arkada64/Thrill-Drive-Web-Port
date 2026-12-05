@@ -13,8 +13,11 @@
  *               (probe188 reads the chip's first 16 bytes at this address)
  *   0x74000000  K037122 2D register window — accepted and dropped until the 2D layer is rendered
  *   0x78000000  CG shared RAM, 64 KB — §5: untouched during boot, written by the display list
- *   0x780C0000  CG comm register, four lanes (probe191/192/193): lane 0 host command, lane 1 the
- *               DSP's constant 0x80 status, lane 2 zero, lane 3 the DSP's ack
+ *   0x780C0000  CG comm register, four lanes (probes 191-196): lane 0 the host's command, lane 1 the
+ *               DSP's constant 0x80 status, lane 2 zero, lane 3 the DSP's byte. The board's side of
+ *               lanes 1 and 3 is not modelled: lane 1 is a measured constant and lane 3 reads back
+ *               only what the host latched, because the board writes that lane from its own side,
+ *               where a CPU-space tap cannot see it
  *   0x7A000000  Voodoo aperture — not modelled; dropped and counted
  *
  * Anything unmapped reads 0 and drops writes, but every dropped access is counted by page so a run
@@ -39,10 +42,11 @@ export class Bus {
     this.prgromLow = prgrom ? prgrom.low : null;
     this.prgromHigh = prgrom ? prgrom.high : null;
     this.shared = new Uint8Array(0x10000);
-    // The CG comm register as measured in probes 191-193: the host's own command in lane 0 and the
-    // DSP's ack in lane 3. Lane 1 is a constant and lane 2 is zero on the read side.
+    // The CG comm register as measured in probes 191-196: the host's own command in lane 0 and, in
+    // lane 3, whatever the host last latched there. The DSP's writes to lane 3 are not modelled; see
+    // the read path for why. Lane 1 is a constant and lane 2 is zero on the read side.
     this.cgCommand = 0;
-    this.cgAck = 0;
+    this.cgLane3 = 0;
     this.unmappedReads = new Map();
     this.unmappedWrites = new Map();
     this.reads7d00 = 0;
@@ -183,13 +187,13 @@ export class Bus {
     // read tap on the same byte missed while its value changed - so its tap is a control, not
     // evidence.) This bus therefore shows only the host's own latched byte, which stays at the measured
     // rest value 0x00 unless the guest writes it. An earlier version raised 0x80 on a 0x1100 write to
-    // lane 0 and masked the latch with 0x80; both described stores the machine never performs, so they
-    // are gone.
+    // lane 0 and masked the latch with 0x80; both rested on stores no lane tap sees the CPU make, so
+    // they are gone.
     if (a >= 0x780c0000 && a < 0x780c0004) {
       const off = a & 3;
       if (off === 1) return 0x80;
       if (off === 2) return 0x00;
-      if (off === 3) return this.cgAck;
+      if (off === 3) return this.cgLane3;
       return this.cgCommand;
     }
     if (a >= 0x74000000 && a < 0x74080000) return 0;
@@ -262,7 +266,7 @@ export class Bus {
     if (a >= 0x780c0000 && a < 0x780c0004) {
       const off = a & 3;
       if (off === 0) { this.cgCommand = v; return; }
-      if (off === 3) { this.cgAck = v; return; }
+      if (off === 3) { this.cgLane3 = v; return; }
       return;
     }
     if (a >= 0x74000000 && a < 0x74080000) return;
