@@ -1,0 +1,6 @@
+{
+  "name": "thrill-drive-port",
+  "private": true,
+  "type": "module",
+  "description": "Web port of Thrill Drive (thrilldgkk). No emulator: game code is reimplemented from the ROM analysis in tools/ghidra/."
+}

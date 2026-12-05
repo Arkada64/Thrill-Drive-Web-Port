@@ -1,0 +1,14 @@
+[m0] nvram: cabinet image, 8192 bytes, tools/mame0289/nvram/thrilldgkk/m48t58
+[m0] mode stall: entry 0x800a7130 -> target 0x8000aa10
+[m0] port 2 = 0xFF (bit 4 set: MAME's own value, probe162)
+[m0] step 4 pc=0x800a7140  poll: branch on bit 3
+[m0] step 5 pc=0x800a7144  poll: into udelay
+[m0] step 31 pc=0x8000aa10  udelay loop branch (the measured stall, probe18)
+
+[m0] steps 31 in 0.0s (0.0M/s)
+[m0] pc=0x8000aa10  lr=0x8000aa28  r1=0x803ffec0
+[m0] watched hits: 0x800a7140x1 0x800a7144x1 0x8000aa10x1
+[m0] sysreg port reads 1, watchdog kicks 0, LEDs 0x0, CG comm 0x0
+[m0] unmapped reads: none
+[m0] unmapped writes: none
+[m0] REACHED 0x8000aa10

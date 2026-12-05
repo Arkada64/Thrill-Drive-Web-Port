@@ -1,0 +1,39 @@
+[m0] nvram: cabinet image, 8192 bytes, tools/mame0289/nvram/thrilldgkk/m48t58
+[m0] mode stall: entry 0x800a7130 -> target 0x8000aa10
+[m0] port 2 = 0xEF (bit 4 low: releases the wait)
+[m0] step 4 pc=0x800a7140  poll: branch on bit 3
+[m0] step 5 pc=0x800a715c  poll: exit
+
+[m0] steps 25 in 0.0s (0.0M/s)
+[m0] pc=0x4  lr=0x0  r1=0x803fff10
+[m0] watched hits: 0x800a7140x1 0x800a715cx1
+[m0] sysreg port reads 1, watchdog kicks 0, LEDs 0x0, CG comm 0x0
+[m0] unmapped reads: 0x0 x8
+[m0] unmapped writes: none
+[m0] last instructions (pc word lr):
+   0x800a7134  38603e80  lr=0x80002214
+   0x800a7138  5484e73e  lr=0x80002214
+   0x800a713c  7c801120  lr=0x80002214
+   0x800a7140  409f001c  lr=0x80002214
+   0x800a715c  387b0000  lr=0x80002214
+   0x800a7160  4bf9f535  lr=0x80002214
+   0x80046694  7c601120  lr=0x800a7164
+   0x80046698  7c0802a6  lr=0x800a7164
+   0x8004669c  7d800026  lr=0x800a7164
+   0x800466a0  91810004  lr=0x800a7164
+   0x800466a4  4e1c0000  lr=0x800a7164
+   0x800466a8  90010008  lr=0x800a7164
+   0x800466ac  9421ffc0  lr=0x800a7164
+   0x800466b0  40930008  lr=0x800a7164
+   0x800466b8  3860ffff  lr=0x800a7164
+   0x800466bc  40920008  lr=0x800a7164
+   0x800466c4  40910008  lr=0x800a7164
+   0x800466cc  80010048  lr=0x800a7164
+   0x800466d0  81810044  lr=0x800a7164
+   0x800466d4  7c0803a6  lr=0x800a7164
+   0x800466d8  7d808120  lr=0x0
+   0x800466dc  30210040  lr=0x0
+   0x800466e0  4e800020  lr=0x0
+   0x00000000  00000000  lr=0x0
+[m0] STOPPED: unimplemented primary opcode 0 at 0x00000000 (0x00000000)
+[m0] did not reach 0x8000aa10

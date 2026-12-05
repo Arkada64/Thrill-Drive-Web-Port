@@ -1,0 +1,3 @@
+# Line endings are part of this project's contract: boot-handshake.md is CRLF, the READMEs and
+# scripts are LF. Disable git's conversion entirely so a checkout reproduces the bytes exactly.
+* -text
