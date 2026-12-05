@@ -215,8 +215,9 @@ does. When its `LCNTR = 0x80` is spent the program falls through to `0x20096`, w
 `PX = PM(I15, M9)`, `PX2` shifted down one byte at a time and the two bytes of `PX1` - into `R8`, which
 the entry cleared at `0x20086`. It then sends the sum's two halves to the host through the sender at
 `0x20046`: `R12 = FEXT R8 BY 0:7` (bits 0-6), then `R12 = FEXT R8 BY 7:7` (bits 7-13). The sender ORs
-its toggled `USTAT1` bit into the byte and waits for the host's echo, which is the bit 7 the host masks
-off. So `0x8000646C` and `0x800064A0` receive that checksum, and `0x800064AC` packs the two returns back
+its toggled `USTAT1` bit into the byte and waits for the host's echo. That bit is not decoration:
+`0x80004590` tests it at `0x800045F4`-`0x80004608` *before* the packing at `0x800064AC` masks it off. So
+`0x8000646C` and `0x800064A0` receive that checksum, and `0x800064AC` packs the two returns back
 as `(b2 & 0x7F) << 7 | (b1 & 0x7F)`: the DSP's bits 0-6 and 7-13 rejoin as one 14-bit value, to be
 compared with `r23 & 0x3FFF` at `0x800064B8`. The handshake's own compare at `0x80004624` cannot succeed
 on these two calls - `arg1 = 0` makes it demand a byte equal to the shadow - so `0x80004590` returns the
@@ -230,19 +231,39 @@ the program. `probe204` then reads the SHARC's own `R8` at frame 525 and after: 
 value the host's loop produces, with `I15` walking `0x20282` -> `0x2028C` in the checksum window. So the
 DSP's checksum and the host's block sum agree, and for `r23 = 0x2FCC9` the two bytes are `0x49` and
 `0x79` (`0x3CC9` assembled). `engine/bus.js` computes them from its own block (`cgBlockSum`, a real sum of
-the 0x1500 halfwords the host adds) instead of holding constants, and reads `0x49` then `0x79` at exactly
-the exchange counts the guest asks at. The `probe199` dump sums to `0x2FD49`, `0x80` higher, only because
+the 0x1500 halfwords the host adds) instead of holding constants, and reads `0x49` then `0xF9` at exactly
+the exchange counts the guest asks at - the same two seven-bit fields, the second carrying the handshake
+bit 7 the wait checks (below). The `probe199` dump sums to `0x2FD49`, `0x80` higher, only because
 it was taken at frame 490 - before that re-download - and its word at `0x20319` carries the `0x80` the
 interrupt handler at `0x200AC` stores there.
 
-**Where the init now stops.** The four bytes are right but the run no longer reaches the compare: the
-second post-loop call at `0x800064A0` leaves `0x80004590` through its six-wait limit (`0x80004644`), so
-`0x800064A4`'s `bge` takes the error branch at `0x8000647C` with `r30 = 0x10000049` (the first call's
-return, checksum byte plus the mismatch flag), and `0x800064AC`/`0x800064B8` are not reached. That limit
-is the wait at `0x800045D0`-`0x800045E0`: it spins until the timebase has advanced `0xC80` ticks, which in
-the engine is ~3200 steps, and `r26` counts completed waits. Why the second call completes six of them
-where the first completes one is not established, and it has not been forced. `0x800022B4` is therefore
-still **not** reached, and nothing was tuned to make the comparison pass.
+**Both post-loop calls reach the compare, and it passes; the six waits were bit 7.** `0x80004590`
+toggles its shadow once per call (`0x800045B8`/`0x800045C4`) and then spins at `0x800045D0`-`0x80004608`
+until `(shadow ^ byte)` bit 7 is clear - a level check on the whole mailbox byte, made before the packing
+at `0x800064AC` masks that bit off. The sender's toggled `USTAT1` bit is what supplies it, and it
+alternates with the shadow, so leaving it clear left the first call matching (its shadow reaches `0x00`)
+and the second call spinning through all six waits to `0x20000000`, which `0x800064A4`'s `bge` treats as
+the error path. `engine/bus.js` now carries the bit from the DSP's own rule - `0x20087`/`0x2008A` mask the
+host's byte with `R14` and `BTGL` it, so the answer's bit 7 is the host's last mailbox bit 7 inverted -
+which is why the engine reads `0x49` and then `0xF9`: the same data fields (`0x49`, `0x79`), the second
+with its handshake bit set. The trace shows one wait per call, `0x800064AC` assembling `0x3CC9`, and the
+`beq` at `0x800064B8` taken with `r3 = 0x3CC9 = r23 & 0x3FFF`, so `0x800062D0` returns 0 there.
+
+Past the compare the run is out of the mailbox and into the rest of the CG bring-up (`0x80005990`):
+`0x800059C4` runs `0x80002A44` - the program re-download `probe202` sees fill the block at frame 533 -
+and then `0x80003E34`, the board's parameter self-test. That test writes a 32-bit address and value into
+the block at `0x78000000` and reads the answer back through `0x8000614C`/`0x800061EC`, which hand a
+command to lane 3 (`0x0F` to write, `0x0E` to read) and then wait on `0x8000466C`; it requires the read of
+address `0x03500000` to return `0x1121A`, of `0x03500002` a value whose high half is `0x400`, and then
+round-trips a rotating pattern over `0x03500000`-`0x035000FF`. The mailbox side of that is now modelled:
+`0x8000466C` needs `byte & 0x7F == 0` after the matching bit 7, so once the loop has left `0x20086` and
+sent its checksum, `engine/bus.js` returns the idle status byte `probe197` measured (`0x00`/`0x80`) instead
+of continuing the exchange index. What it cannot answer is the DSP's memory window itself - nothing in the
+engine holds the board's parameter values - so the read-back is zero, the test reports 1, `0x80005A38`
+turns that into 5, and `0x8000A998` takes its fatal path: the LED blink at `0x8000A9D4` and the `b` at
+`0x8000A9AC` where the run now ends. `0x800022B4` is therefore still **not** reached, and what stands in
+the way is the parameter window, not the mailbox or the block sum. Nothing was tuned to make either the
+comparison or the test pass.
 
 That target is measured, not assumed: `probe173` follows the machine's own `PC` and finds it reaching
 `0x800022B4` and staying there in the main loop (`PC` alternating `0x800022B4` and `0x8008A720`, the
