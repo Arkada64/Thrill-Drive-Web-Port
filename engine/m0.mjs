@@ -35,11 +35,14 @@ const NVRAM_FACTORY = 'thrilldgkk/gk713ka_m48t58y.35d';
 const args = process.argv.slice(2);
 const mode = args.includes('--init') ? 'init' : args.includes('--chain') ? 'chain' : 'stall';
 const cfg = {
-  // The whole measured path: the init at 0x80002184 builds its own frame, calls 0x800A6F58 at
-  // 0x80002210, the poll passes, the NVRAM gate accepts the cabinet image, and the fifteen init
-  // calls run to 0x800022B0 / 0x800022B4. r1 on entry is 0x803FFF68 so the init's own `stwu -0x40`
-  // leaves r1 = 0x803FFF28, the value probe25 measured at the poll call site.
-  init: { entry: 0x80002184, target: 0x800022b4, r1: 0x803fff68, lr: 0xdeadbeef, ready: true },
+  // The whole measured path, started from the state probe163 measured at the init's own entry:
+  // cr=48000F21 lr=80000820 r1=803FFFC0 r2=80247AA4 r6=80000004 r7=00000040, every other GPR zero.
+  // Those values agree with probe25's stack read: r1 0x803FFFC0 - the init's 0x40 frame - the poll
+  // routine's 0x70 frame = 0x803FFF10, the frame the machine had at the poll.
+  init: {
+    entry: 0x80002184, target: 0x800022b4, ready: true, lr: 0x80000820, cr: 0x48000f21,
+    regs: { 1: 0x803fffc0, 2: 0x80247aa4, 6: 0x80000004, 7: 0x00000040 },
+  },
   // The chain alone, entered at the measured return address; the init's frame is not built, which
   // is why frames above this point read as empty.
   chain: { entry: 0x80002214, target: 0x800022b4, r1: 0x803fff28, lr: 0xdeadbeef, ready: true },
@@ -64,11 +67,16 @@ const bus = new Bus({ ram: readFileSync(RAM), nvram: loadNvram(), ready: cfg.rea
 const cpu = new PPC403(bus);
 
 cpu.pc = cfg.entry;
-cpu.setR(1, cfg.r1);
-cpu.setR(2, 0x80247aa4);
-cpu.setR(29, 0x7d002f80);
-cpu.setR(31, 0x8007a120);
+for (const [i, v] of Object.entries(cfg.regs || {})) cpu.setR(Number(i), v);
+if (cfg.cr !== undefined) cpu.cr = cfg.cr >>> 0;
 cpu.lr = cfg.lr;
+if (mode === 'stall') {
+  cpu.setR(1, cfg.r1);
+  cpu.setR(2, 0x80247aa4);
+  cpu.setR(29, 0x7d002f80);
+} else {
+  cpu.setR(31, 0x8007a120);
+}
 
 console.log(`[m0] mode ${mode}: entry 0x${cfg.entry.toString(16)} -> target 0x${cfg.target.toString(16)}`);
 console.log(`[m0] port 2 = ${cfg.ready ? '0xEF (bit 4 low: releases the wait)' : '0xFF (bit 4 set: MAME\'s own value, probe162)'}`);
@@ -81,13 +89,18 @@ const watched = new Map([
   [0x800a7164, 'NVRAM gate call'],
   [0x800a7198, 'gate passed -> LEDs'],
   [0x80002214, 'the measured return address'],
+  [0x80006970, 'CG wait loop: call 0x80004778'],
+  [0x80006984, 'CG wait loop: exited'],
   [0x800022b0, 'main loop call'],
   [0x800022b4, 'main loop branch (target)'],
 ]);
 
 const hits = new Map();
+const profile = new Map();
 let hitTarget = false;
 let error = null;
+const watchReg = process.env.M0_WATCH ? Number(process.env.M0_WATCH) : null;
+let watchLeft = 40;
 const RING = 24;
 const ringPc = new Int32Array(RING), ringW = new Int32Array(RING), ringLr = new Int32Array(RING);
 let ringN = 0;
@@ -102,13 +115,20 @@ try {
       if (n <= 3) console.log(`[m0] step ${cpu.steps} pc=0x${pc.toString(16)}  ${watched.get(pc)}`);
       if (pc === cfg.target) { hitTarget = true; break; }
     }
+    if (process.env.M0_PROFILE) profile.set(pc, (profile.get(pc) || 0) + 1);
     if ((i & 0xfffff) === 0 && i) console.log(`[m0] ... ${i} steps, pc=0x${pc.toString(16)}`);
+    // M0_WATCH=<n>: print every write to GPR n, with the instruction that made it.
+    const watched0 = watchReg === null ? 0 : cpu.r(watchReg);
     const slot = ringN % RING;
     ringPc[slot] = pc;
     ringW[slot] = bus.read32(pc);
     ringLr[slot] = cpu.lr;
     ringN += 1;
     cpu.step();
+    if (watchReg !== null && cpu.r(watchReg) !== watched0 && watchLeft > 0) {
+      watchLeft -= 1;
+      console.log(`[m0] r${watchReg}: 0x${watched0.toString(16)} -> 0x${cpu.r(watchReg).toString(16)} by 0x${pc.toString(16)} (${bus.read32(pc).toString(16)})`);
+    }
   }
 } catch (e) {
   error = e;
@@ -117,7 +137,9 @@ try {
 const secs = Math.max(0.001, (Date.now() - t0) / 1000);
 console.log('');
 console.log(`[m0] steps ${cpu.steps} in ${secs.toFixed(1)}s (${(cpu.steps / secs / 1e6).toFixed(1)}M/s)`);
-console.log(`[m0] pc=0x${(cpu.pc >>> 0).toString(16)}  lr=0x${(cpu.lr >>> 0).toString(16)}  r1=0x${cpu.r(1).toString(16)}`);
+console.log(`[m0] pc=0x${(cpu.pc >>> 0).toString(16)}  lr=0x${(cpu.lr >>> 0).toString(16)}  r1=0x${cpu.r(1).toString(16)}  ctr=0x${(cpu.ctr >>> 0).toString(16)}`);
+console.log(`[m0] r3=0x${cpu.r(3).toString(16)} r6=0x${cpu.r(6).toString(16)} r7=0x${cpu.r(7).toString(16)} r8=0x${cpu.r(8).toString(16)} r9=0x${cpu.r(9).toString(16)} r12=0x${cpu.r(12).toString(16)}`);
+console.log(`[m0] r28=0x${cpu.r(28).toString(16)} r29=0x${cpu.r(29).toString(16)} r30=0x${cpu.r(30).toString(16)} cr=0x${(cpu.cr >>> 0).toString(16)} tb=${cpu.tb}`);
 console.log(`[m0] watched hits: ${[...hits.entries()].map(([a, n]) => `0x${a.toString(16)}x${n}`).join(' ') || 'none'}`);
 console.log(`[m0] sysreg port reads ${bus.reads7d00}, watchdog kicks ${bus.watchdogWrites}, LEDs 0x${bus.led.toString(16)}, CG comm 0x${bus.comm.toString(16)}`);
 console.log(`[m0] unmapped reads: ${bus.top(bus.unmappedReads) || 'none'}`);
@@ -129,6 +151,11 @@ if (error || !hitTarget) {
     const s = i % RING;
     console.log(`   0x${(ringPc[s] >>> 0).toString(16).padStart(8, '0')}  ${(ringW[s] >>> 0).toString(16).padStart(8, '0')}  lr=0x${(ringLr[s] >>> 0).toString(16)}`);
   }
+}
+if (profile.size) {
+  const top = [...profile.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
+  console.log('[m0] hottest PCs: ' + top.map(([a, n]) => `0x${(a >>> 0).toString(16)}x${n}`).join(' '));
+  console.log(`[m0] distinct PCs visited: ${profile.size}`);
 }
 if (error) console.log(`[m0] STOPPED: ${error.message}`);
 console.log(hitTarget && !error ? `[m0] REACHED 0x${cfg.target.toString(16)}` : `[m0] did not reach 0x${cfg.target.toString(16)}`);
