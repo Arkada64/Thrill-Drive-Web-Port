@@ -71,8 +71,14 @@ export class PPC403 {
   // ------------------------------------------------------------------ registers
 
   r(i) { return this.gpr[i] >>> 0; }
+  /**
+   * r0 is an ordinary register on PowerPC — only the *immediate* forms treat a zero rA as "no base".
+   * Treating it as hardwired (the MIPS rule) leaves `li r0,0x10` unexecuted, so a following
+   * `mtspr ctr,r0` loads zero and every `bdnz` on it becomes a 2^32-iteration loop. That single
+   * mistake is what stalled the boot chain at 0x80046460.
+   */
   setR(i, v) {
-    if (i !== 0) this.gpr[i] = v | 0;
+    this.gpr[i] = v | 0;
   }
 
   crBit(i) { return (this.cr >>> (31 - i)) & 1; }
@@ -149,9 +155,10 @@ export class PPC403 {
         this.setR(rt, ra === 0 ? sext(w & 0xffff, 16) : v);
         return;
       }
-      case 15: { // addis
+      case 15: { // addis — `ra === 0` means the immediate is used, *not* r0's contents (this is `lis`)
         const rt = (w >>> 21) & 31, ra = (w >>> 16) & 31;
-        this.setR(rt, (this.r(ra) + ((w & 0xffff) << 16)) | 0);
+        const imm = (w & 0xffff) << 16;
+        this.setR(rt, (ra === 0 ? imm : (this.r(ra) + imm)) | 0);
         return;
       }
       case 12: case 13: { // addic / addic.

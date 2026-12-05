@@ -36,10 +36,19 @@ $ node engine/m0.mjs
 `r1` lands on the exact frame `probe25` measured inside the delay loop, so the stack is the
 machine's, not constructed. `node engine/m0.mjs --ready` releases the poll at `0x800A715C`.
 
-**Not working.** The full boot chain to the main loop at `0x800022B4`. A mid-run RAM dump contains
-the memory but not the CPU registers or the call chain, so only entry points whose state was
-measured run. The next step is to capture the register file at the init's entry (`0x80002184`) from
-MAME and feed it to the runner.
+**Not working yet.** The full boot chain to the main loop at `0x800022B4`.
+
+`probe163` now measures the init's entry state from MAME (a fetch tap on `0x80002184`):
+`cr=48000F21 lr=80000820 r1=803FFFC0 r2=80247AA4 r6=80000004 r7=00000040`, every other GPR zero.
+Those numbers agree with `probe25`'s stack read — `0x803FFFC0` minus the init's `0x40` frame minus the
+poll routine's `0x70` frame is `0x803FFF10`, the frame the machine had at the poll.
+
+Driven from that measured state the chain gets much further than before: it passes the CG wait loop
+at `0x80006970` at exactly its own limit (step 6,400,407 ≈ `0x61A800` ticks), runs the init's early
+calls, and lands in a counted loop at `0x80004BBC` that writes the CG comm register with
+pseudo-random values (the LCG at `0x8000232C`, multiplier `0x5D588B65`) and decrements a counter of
+about 2.1 billion. Whether that loop is a timeout or a CG-board queue handshake is the next thing to
+measure; the run stops there rather than reaching `0x800022B4`.
 
 **A correction the engine produced.** `boot-handshake.md` §2 says the 2D-ready poll tests bit 3 of
 `0x7D000002`. The instruction's own rotate and mask put **bit 4** on `CR7.SO`, and `probe162`
