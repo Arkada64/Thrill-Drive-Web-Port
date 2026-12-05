@@ -1,0 +1,10 @@
+[p162] f1 port2=FF bits3=1 bit4=1
+[p162] f100 port2=FF bits3=1 bit4=1
+[p162] f200 port2=FF bits3=1 bit4=1
+[p162] f300 port2=FF bits3=1 bit4=1
+[p162] f400 port2=FF bits3=1 bit4=1
+[p162] f500 port2=FF bits3=1 bit4=1
+[p162] f600 port2=FF bits3=1 bit4=1
+[p162] f700 port2=FF bits3=1 bit4=1
+[p162] done
+Average speed: 98.87% (11 seconds)

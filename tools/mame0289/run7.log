@@ -1,0 +1,16 @@
+[p7] tap comm       [780C0000-780C000F] ok=true nil
+[p7] tap shared     [78000000-7800FFFF] ok=true nil
+[p7] tap win7000    [70000000-7000FFFF] ok=true nil
+[p7] probe7 armed
+[p7] win7000 writes=0
+[p7] shared writes=0
+[p7] comm writes=7
+[p7]   comm w 780C0000 = 00000000 mask=FFFF0000 pc=80006970
+[p7]   comm w 780C0000 = 00010000 mask=FFFF0000 pc=8000699C
+[p7]   comm w 780C0000 = 00000000 mask=FFFF0000 pc=800047DC
+[p7]   comm w 780C0000 = 00010000 mask=FFFF0000 pc=80004780
+[p7]   comm w 780C0000 = 00010000 mask=FFFF0000 pc=80006794
+[p7]   comm w 780C0000 = 00030000 mask=FFFF0000 pc=800047CC
+[p7]   comm w 780C0000 = 00030000 mask=FFFF0000 pc=80054230
+Average speed: 495.95% (13 seconds)
+exit=0

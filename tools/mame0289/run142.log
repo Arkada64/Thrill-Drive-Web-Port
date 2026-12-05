@@ -1,0 +1,22 @@
+[p142] :maincpu (program mask 0x7FFFFFFF): tap ok
+[p142] total writes in 0x74000000-0x7FFFFFFF over the run: 447032
+[p142] writes per frame, 505-520:
+[p142]   frame 505: 0
+[p142]   frame 506: 0
+[p142]   frame 507: 0
+[p142]   frame 508: 0
+[p142]   frame 509: 0
+[p142]   frame 510: 0
+[p142]   frame 511: 0
+[p142]   frame 512: 0
+[p142]   frame 513: 0
+[p142]   frame 514: 0
+[p142]   frame 515: 0
+[p142]   frame 516: 0
+[p142]   frame 517: 0
+[p142]   frame 518: 0
+[p142]   frame 519: 0
+[p142]   frame 520: 0
+[p142] window 505-520 total: 0, of which video span 0x200-0x23F: 0
+[p142] verdict: the aperture is silent for the whole window; the mode set does not travel this wire
+Average speed: 100.00% (13 seconds)

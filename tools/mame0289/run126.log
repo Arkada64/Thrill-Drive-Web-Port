@@ -1,0 +1,20 @@
+[p126] frame=1500 record0 x=00040715 ang=0017001F 00360017 001F0036 page=00010000
+[p126] A_pos reads=6 distinct-pc=5 first-frame=19
+[p126]   A_pos pc=FF00078C n=1
+[p126]   A_pos pc=FF000790 n=1
+[p126]   A_pos pc=FF000814 n=2
+[p126]   A_pos pc=FF000820 n=1
+[p126]   A_pos pc=FF000824 n=1
+[p126] B_ang reads=18 distinct-pc=5 first-frame=19
+[p126]   B_ang pc=FF00078C n=3
+[p126]   B_ang pc=FF000790 n=3
+[p126]   B_ang pc=FF000814 n=6
+[p126]   B_ang pc=FF000820 n=3
+[p126]   B_ang pc=FF000824 n=3
+[p126] C_pag reads=6 distinct-pc=5 first-frame=19
+[p126]   C_pag pc=FF00078C n=1
+[p126]   C_pag pc=FF000790 n=1
+[p126]   C_pag pc=FF000814 n=2
+[p126]   C_pag pc=FF000820 n=1
+[p126]   C_pag pc=FF000824 n=1
+Average speed: 99.99% (44 seconds)

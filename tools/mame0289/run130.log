@@ -1,0 +1,4 @@
+[p130] dumps/p130-1501-obj.bin frame=1501 bytes=10240 words=2560 crosscheck_differed=0 checksum=0F78BD23
+[p130] dumps/p130-1502-obj.bin frame=1502 bytes=10240 words=2560 crosscheck_differed=0 checksum=0F78BD23
+[p130] dumps/p130-1503-obj.bin frame=1503 bytes=10240 words=2560 crosscheck_differed=0 checksum=08CFF076
+Average speed: 100.00% (44 seconds)

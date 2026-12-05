@@ -1,0 +1,16 @@
+[p48] periodic pc sampling ok=true
+[p48] hook ok=true
+[p48] first driver-pc: f216 pc=800A892C
+[p48] mark f=600 spu r=0 w=0 driverPcHits=3 periodicSamples=599 pc=8008A728 exisr=00000000 exier=00000010
+[p48] mapping test f=900: write ok=true read ok=true value=FF  (these 0 accesses are the only spu traffic so far)
+[p48]   spu[00] = 06
+[p48]   spu[07] = 00
+[p48]   spu[08] = 00
+[p48]   spu[09] = 00
+[p48] mark f=1200 spu r=0 w=0 driverPcHits=3 periodicSamples=1199 pc=8008A740 exisr=00000000 exier=00000010
+[p48] mark f=1800 spu r=0 w=0 driverPcHits=3 periodicSamples=1799 pc=8008A740 exisr=00000000 exier=00000010
+[p48] mark f=2400 spu r=0 w=0 driverPcHits=3 periodicSamples=2399 pc=8008A728 exisr=00000000 exier=00000010
+[p48] mark f=3000 spu r=0 w=0 driverPcHits=3 periodicSamples=2999 pc=8008A72C exisr=00000000 exier=00000010
+[p48] mark f=3600 spu r=0 w=0 driverPcHits=3 periodicSamples=3599 pc=800022B4 exisr=00000000 exier=00000010
+[p48] mark f=4200 spu r=0 w=0 driverPcHits=3 periodicSamples=4199 pc=8008A720 exisr=00000000 exier=00000010
+Average speed: 100.00% (74 seconds)

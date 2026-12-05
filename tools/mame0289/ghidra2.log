@@ -1,0 +1,82 @@
+INFO  Using log config file: jar:file:/D:/Rare%20Game/tools/ghidra/ghidra_12.2_PUBLIC/Ghidra/Framework/Generic/lib/Generic.jar!/generic.log4j.xml (LoggingInitialization)  
+INFO  Using log file: C:\Users\Ark\AppData\Roaming\ghidra\ghidra_12.2_PUBLIC\application.log (LoggingInitialization)  
+INFO  Loading user preferences: C:\Users\Ark\AppData\Roaming\ghidra\ghidra_12.2_PUBLIC\preferences (Preferences)  
+INFO  Searching for classes... (ClassSearcher)  
+INFO  Class search complete (1857 ms) (ClassSearcher)  
+INFO  Initializing SSL Context (DefaultSSLContextInitializer)  
+INFO  Initializing Random Number Generator... (SecureRandomFactory)  
+INFO  Random Number Generator initialization complete: SHA1PRNG (SecureRandomFactory)  
+INFO  Loaded 53 trusted CA certificates from the OS trust store. (DefaultTrustManagerFactory)  
+INFO  Loaded 111 trusted CA certificates from the Java default trust store. (DefaultTrustManagerFactory)  
+INFO  Headless startup complete (4314 ms) (AnalyzeHeadless)  
+INFO  Class searcher loaded 60 extension points (19 false positives) (ClassSearcher)  
+INFO  HEADLESS Script Paths:
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Debug\Debugger-rmi-trace\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\BytePatterns\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\Decompiler\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\GnuDemangler\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\SystemEmulation\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\FileFormats\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\Swift\ghidra_scripts
+    C:\Users\Ark\AppData\Local\Temp\thrilld
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\VersionTracking\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Processors\DATA\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Processors\8051\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\PDB\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Processors\Atmel\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\PyGhidra\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\BSim\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Processors\PIC\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Debug\Debugger\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\WildcardAssembler\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Processors\JVM\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\MicrosoftCodeAnalyzer\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\FunctionID\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\Base\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\DecompilerDependent\ghidra_scripts (HeadlessAnalyzer)  
+INFO  HEADLESS: execution starts (HeadlessAnalyzer)  
+INFO  Opening existing project: C:\Users\Ark\AppData\Local\Temp\thrilld\proj\thrilld (HeadlessAnalyzer)  
+INFO  Opening project: C:\Users\Ark\AppData\Local\Temp\thrilld\proj\thrilld (HeadlessProject)  
+INFO  REPORT: Processing project file: /prgrom_be.bin (HeadlessAnalyzer)  
+INFO  ANALYZING all memory and code: /prgrom_be.bin (HeadlessAnalyzer)  
+INFO  Packed database cache: C:\Users\Ark\AppData\Local\ghidra\packed-db-cache (PackedDatabaseCache)  
+INFO  Applied data type archive: generic_clib (ApplyDataArchiveAnalyzer)  
+INFO  -----------------------------------------------------
+    ASCII Strings                              0.947 secs
+    Apply Data Archives                        1.525 secs
+    Call-Fixup Installer                       0.003 secs
+    Create Address Tables                      0.622 secs
+    Create Function                            0.033 secs
+    Data Reference                             0.000 secs
+    Decompiler Switch Analysis                 0.002 secs
+    Demangler GNU                              0.001 secs
+    Disassemble                                0.139 secs
+    Disassemble Entry Points                   0.002 secs
+    Embedded Media                             0.100 secs
+    External Entry References                  0.000 secs
+    Function ID                                0.127 secs
+    Function Start Pre Search                  0.277 secs
+    Function Start Search                      0.097 secs
+    Function Start Search After Code           0.001 secs
+    Function Start Search After Data           0.001 secs
+    Function Start Search delayed - One Time   0.002 secs
+    Non-Returning Functions - Discovered       0.001 secs
+    PowerPC Constant Reference Analyzer        0.080 secs
+    Reference                                  0.004 secs
+    Shared Return Calls                        0.007 secs
+    Source Language Support                    0.012 secs
+    Stack                                      0.025 secs
+    Subroutine References                      0.007 secs
+-----------------------------------------------------
+     Total Time   4 secs
+-----------------------------------------------------
+ (AutoAnalysisManager)  
+INFO  REPORT: Analysis succeeded for file: /prgrom_be.bin (HeadlessAnalyzer)  
+INFO  REPORT: Execute script: DumpWindowRefs.java 'C:/Users/Ark/AppData/Local/Temp/thrilld/refs.txt'  (HeadlessAnalyzer)  
+INFO  SCRIPT: C:\Users\Ark\AppData\Local\Temp\thrilld\DumpWindowRefs.java (HeadlessAnalyzer)  
+INFO  DumpWindowRefs.java> disassembly pass done (GhidraScript)  
+INFO  DumpWindowRefs.java> wrote C:/Users/Ark/AppData/Local/Temp/thrilld/refs.txt with 1 functions (GhidraScript)  
+INFO  ANALYZING changes made by post scripts: /prgrom_be.bin (HeadlessAnalyzer)  
+INFO  REPORT: Post-analysis succeeded for file: /prgrom_be.bin (HeadlessAnalyzer)  
+INFO  REPORT: Save succeeded for processed file: /prgrom_be.bin (HeadlessAnalyzer)  
+done=0

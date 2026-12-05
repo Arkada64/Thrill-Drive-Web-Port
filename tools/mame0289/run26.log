@@ -1,0 +1,3 @@
+[p26] hook ok=true
+[p26] dumps/ram2.bin written (4194304 bytes) at frame 300, PC=8000AA28
+Average speed: 99.21% (14 seconds)

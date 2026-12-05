@@ -1,0 +1,38 @@
+install: true
+[p84] w at=7D010000 val=00 pc=FF000874 n=1
+[p84] w at=7D010000 val=00 pc=FF000874 n=2
+[p84] w at=7D010004 val=00 pc=FF000848 n=3
+[p84] w at=7D010004 val=00 pc=FF000848 n=4
+[p84] w at=7D010004 val=00 pc=FF000848 n=5
+[p84] w at=7D010004 val=00 pc=FF000848 n=6
+[p84] w at=7D010004 val=00 pc=FF000848 n=7
+[p84] w at=7D010004 val=00 pc=FF000848 n=8
+[p84] w at=7D010004 val=00 pc=FF000848 n=9
+[p84] w at=7D010004 val=00 pc=FF000848 n=10
+[p84] w at=7D010004 val=00 pc=FF000848 n=11
+[p84] w at=7D010004 val=00 pc=FF000848 n=12
+[p84] w at=7D010004 val=00 pc=FF000848 n=13
+[p84] w at=7D010004 val=00 pc=FF000848 n=14
+[p84] w at=7D010004 val=00 pc=FF000848 n=15
+[p84] w at=7D010004 val=00 pc=FF000848 n=16
+[p84] w at=7D010004 val=00 pc=FF000848 n=17
+[p84] w at=7D010004 val=00 pc=FF000848 n=18
+[p84] w at=7D010004 val=00 pc=FF00074C n=19
+[p84] w at=7D010004 val=00 pc=FF00074C n=20
+[p84] w at=7D010004 val=00 pc=FF00074C n=21
+[p84] w at=7D010004 val=00 pc=FF00074C n=22
+[p84] w at=7D010004 val=00 pc=FF00074C n=23
+[p84] w at=7D010004 val=00 pc=FF00074C n=24
+[p84] w at=7D010004 val=00 pc=FF00074C n=25
+[p84] total=3116
+[p84] pc=FF000740 n=152
+[p84] pc=FF00074C n=376
+[p84] pc=FF000750 n=1800
+[p84] pc=FF000754 n=192
+[p84] pc=FF000758 n=166
+[p84] pc=FF00075C n=158
+[p84] pc=FF000760 n=214
+[p84] pc=FF000840 n=20
+[p84] pc=FF000848 n=36
+[p84] pc=FF000874 n=2
+Average speed: 99.94% (13 seconds)

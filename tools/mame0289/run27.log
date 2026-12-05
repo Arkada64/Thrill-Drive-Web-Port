@@ -1,0 +1,4 @@
+[p27] hook ok=true port2 override installed
+[p27] f=597 reached main queue loop (pc=800022B4 forced=0)
+[p27] dumps/ram27.bin written (4194304 bytes) at frame 750, PC=8008A730
+Average speed: 99.99% (24 seconds)

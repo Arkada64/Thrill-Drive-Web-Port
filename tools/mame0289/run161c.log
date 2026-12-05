@@ -1,0 +1,4 @@
+[p161] resumed, phase 3 (pristine, no focus)
+[p161] phase3 halt at f506 with no focus and no bpset: ok=true state=stop - no resume
+[p161] phase3: if any frame after 506 prints, the halt was not honoured
+[p161] phase3 frame 507 (still running)

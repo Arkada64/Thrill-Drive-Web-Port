@@ -1,0 +1,18 @@
+[p161] resumed, phase 1 (focused)
+[p161] phase1 bpset installs: word=true byte+marker=true
+[p161] phase1 f504 marker=nil I1=nil R11=nil PC=nil
+[p161] phase1 f505 marker=nil I1=nil R11=nil PC=nil
+[p161] phase1 halt attempt with focus+breakpoints: state=stop
+[p161] phase1 frame 507 (breakpoint live, counter still passing)
+[p161] phase1 frame 508 (breakpoint live, counter still passing)
+[p161] phase1 frame 509 (breakpoint live, counter still passing)
+[p161] phase1 frame 510 (breakpoint live, counter still passing)
+[p161] phase1 frame 511 (breakpoint live, counter still passing)
+[p161] phase1 frame 512 (breakpoint live, counter still passing)
+[p161] phase1 frame 513 (breakpoint live, counter still passing)
+[p161] phase1 frame 514 (breakpoint live, counter still passing)
+[p161] phase1 frame 515 (breakpoint live, counter still passing)
+[p161] phase1 frame 516 (breakpoint live, counter still passing)
+[p161] phase1 frame 517 (breakpoint live, counter still passing)
+[p161] phase1 done: 0x020293 executes 23 times in frames 505-517 per the trace; no halt, no marker
+Average speed: 99.96% (8 seconds)

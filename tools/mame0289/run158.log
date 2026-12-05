@@ -1,0 +1,13 @@
+[p158] debugger resumed
+[p158] f30 enumerate ok=true walked=41 keys=PC,PCSTK,PCSTKP,LSTKP,FADDR,DADDR,MODE1,MODE2,ASTAT,IRPTL,IMASK,USTAT1,USTAT2,CURLCNTR,STSTKP,R0,R1,R2,R3,R4,R5,R6,R7,R8,R9,R10,R11,R12,R13,R14,R15,I0,I1,I2,I3,I4,I5,I6,I7,I8
+[p158] f30 state[pc] = nil
+[p158] f30 state[PC] = 131076
+[p158] f30 state[i0] = nil
+[p158] f30 state[I0] = 0
+[p158] f30 state[m1] = nil
+[p158] f30 state[M1] = 0
+[p158] f30 state[r11] = nil
+[p158] f30 state[R11] = 0
+[p158] f30 state[SR] = nil
+[p158] f30 state[sr] = nil
+Average speed: 100.03% (2 seconds)

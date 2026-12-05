@@ -1,0 +1,20 @@
+[p61] hook ok=true
+[p61] f=900 I0 distinct=12 min=0000000 max=3400000 inPCI=343 inShared=54 samples=899
+[p61] f=900 I1 distinct=14 min=0000000 max=350000F inPCI=37 inShared=350 samples=899
+[p61] f=900 I2 distinct=9 min=0000000 max=36BD50A inPCI=0 inShared=0 samples=899
+[p61] f=900 I3 distinct=2 min=0000000 max=0029C64 inPCI=0 inShared=0 samples=899
+[p61] f=900 I4 distinct=43 min=0000000 max=04033DF inPCI=0 inShared=343 samples=899
+[p61] f=900 I5 distinct=2 min=0000000 max=0000030 inPCI=0 inShared=0 samples=899
+[p61] f=900 I6 distinct=2 min=0000000 max=0028263 inPCI=0 inShared=0 samples=899
+[p61] f=900 I7 distinct=2 min=0000000 max=0028220 inPCI=0 inShared=0 samples=899
+[p61] f=1800 I0 distinct=194 min=0000000 max=3400000 inPCI=930 inShared=54 samples=1799
+[p61] f=1800 I1 distinct=187 min=0000000 max=350000F inPCI=126 inShared=853 samples=1799
+[p61] f=1800 I2 distinct=194 min=0000000 max=37DD814 inPCI=0 inShared=0 samples=1799
+[p61] f=1800 I3 distinct=199 min=0000000 max=143F000 inPCI=0 inShared=0 samples=1799
+[p61] f=1800 I4 distinct=611 min=0000000 max=04033EF inPCI=0 inShared=945 samples=1799
+[p61] f=1800 I5 distinct=2 min=0000000 max=0000030 inPCI=0 inShared=0 samples=1799
+[p61] f=1800 I6 distinct=2 min=0000000 max=0028263 inPCI=0 inShared=0 samples=1799
+[p61] f=1800 I7 distinct=2 min=0000000 max=0028220 inPCI=0 inShared=0 samples=1799
+[p61] top I0: 2480058 x1254 0000000 x515 0400002 x36 0400007 x18 002844C x13 00283D4 x13 0029C64 x13 00283E0 x12 0028440 x11 00284B8 x11
+[p61] top I1: 0400022 x1254 0000000 x489 2480000 x30 0000100 x28 0407743 x13 00283D4 x13 0028000 x13 0028410 x11 3400001 x11 00283E0 x11
+Average speed: 100.00% (44 seconds)

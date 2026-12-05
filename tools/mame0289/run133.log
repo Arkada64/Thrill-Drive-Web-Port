@@ -1,0 +1,46 @@
+[p133] --- devices ---
+[p133] dev :k033906_1
+[p133] dev :k037122_0
+[p133] dev :konppc
+[p133] dev :screen
+[p133] dev :voodoo0
+[p133] frame=400 secs=6 atto=890800000000000000 width=512 height=384
+[p133] frame=450 secs=7 atto=752150000000000000 width=512 height=384
+[p133] frame=500 secs=8 atto=613500000000000000 width=512 height=384
+[p133] frame=505 secs=8 atto=699635000000000000 width=512 height=384
+[p133] frame=506 secs=8 atto=716862000000000000 width=512 height=384
+[p133] frame=507 secs=8 atto=734089000000000000 width=512 height=384
+[p133] frame=508 secs=8 atto=751316000000000000 width=512 height=384
+[p133] frame=509 secs=8 atto=768543000000000000 width=512 height=384
+[p133] frame=510 secs=8 atto=785770000000000000 width=512 height=384
+[p133] frame=511 secs=8 atto=802997000000000000 width=512 height=384
+[p133] frame=512 secs=8 atto=820224000000000000 width=512 height=384
+[p133] frame=513 secs=8 atto=837451000000000000 width=512 height=384
+[p133] frame=514 secs=8 atto=854571000000000000 width=512 height=384
+[p133] frame=515 secs=8 atto=871691000000000000 width=512 height=384
+[p133] frame=516 secs=8 atto=888811000000000000 width=512 height=384
+[p133] frame=517 secs=8 atto=905931000000000000 width=512 height=384
+[p133] frame=518 secs=8 atto=923051000000000000 width=512 height=384
+[p133] frame=519 secs=8 atto=940171000000000000 width=512 height=384
+[p133] frame=520 secs=8 atto=957291000000000000 width=512 height=384
+[p133] frame=521 secs=8 atto=974411000000000000 width=512 height=384
+[p133] frame=522 secs=8 atto=991531000000000000 width=512 height=384
+[p133] frame=523 secs=9 atto=008651000000000000 width=512 height=384
+[p133] frame=524 secs=9 atto=025771000000000000 width=512 height=384
+[p133] frame=525 secs=9 atto=042891000000000000 width=512 height=384
+[p133] frame=526 secs=9 atto=060011000000000000 width=512 height=384
+[p133] frame=527 secs=9 atto=077131000000000000 width=512 height=384
+[p133] frame=528 secs=9 atto=094251000000000000 width=512 height=384
+[p133] frame=529 secs=9 atto=111371000000000000 width=512 height=384
+[p133] frame=530 secs=9 atto=128491000000000000 width=512 height=384
+[p133] frame=531 secs=9 atto=145611000000000000 width=512 height=384
+[p133] frame=532 secs=9 atto=162731000000000000 width=512 height=384
+[p133] frame=533 secs=9 atto=179851000000000000 width=512 height=384
+[p133] frame=534 secs=9 atto=196971000000000000 width=512 height=384
+[p133] frame=535 secs=9 atto=214091000000000000 width=512 height=384
+[p133] frame=550 secs=9 atto=470891000000000000 width=512 height=384
+[p133] frame=600 secs=10 atto=326891000000000000 width=512 height=384
+[p133] frame=650 secs=11 atto=182891000000000000 width=512 height=384
+[p133] frame=700 secs=12 atto=038891000000000000 width=512 height=384
+[p133] done
+Average speed: 100.00% (19 seconds)

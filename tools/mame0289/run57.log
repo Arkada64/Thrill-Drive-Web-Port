@@ -1,0 +1,12 @@
+[p57] dsp spaces: program data
+[p57] taps write=true read=true
+[p57] hook ok=true
+[p57] f=600 pciWrites=0 pciReads=0
+[p57] f=1200 pciWrites=0 pciReads=0
+[p57] f=1800 pciWrites=0 pciReads=0
+[p57] f=2400 pciWrites=0 pciReads=0
+[p57] f=3000 pciWrites=0 pciReads=0
+[p57] distinct offsets: 0
+[p57] top values:
+[p57] first writes: 
+Average speed: 100.00% (59 seconds)

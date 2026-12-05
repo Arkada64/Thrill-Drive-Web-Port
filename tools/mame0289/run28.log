@@ -1,0 +1,10 @@
+[p28] hook ok=true taps: prog-write, shared r/w, comm r/w
+[p28] f400 f=400 dspPC=20004 PCSTK=0 MODE1=0000 IMASK=0003 prog_nonzero=0 first=none progWrites=0
+[p28] f400 shared r/w=0/0 comm r/w=0/7 firstShared=none firstComm=write 0 = 00
+[p28] f700 f=700 dspPC=2003C PCSTK=0 MODE1=1000 IMASK=0183 prog_nonzero=13488 first=20000 progWrites=0
+[p28] f700 shared r/w=0/0 comm r/w=0/7 firstShared=none firstComm=write 0 = 00
+[p28] f1000 f=1000 dspPC=20815 PCSTK=2 MODE1=1000 IMASK=0183 prog_nonzero=13488 first=20000 progWrites=0
+[p28] f1000 shared r/w=0/0 comm r/w=0/7 firstShared=none firstComm=write 0 = 00
+[p28] f1500 f=1500 dspPC=2003C PCSTK=0 MODE1=1000 IMASK=0183 prog_nonzero=13810 first=20000 progWrites=0
+[p28] f1500 shared r/w=0/0 comm r/w=0/7 firstShared=none firstComm=write 0 = 00
+Average speed: 100.00% (29 seconds)

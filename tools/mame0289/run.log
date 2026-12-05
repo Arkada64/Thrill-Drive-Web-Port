@@ -1,0 +1,70 @@
+[probe] :maincpu spaces=program
+[probe] :audiocpu spaces=cpu_space,program
+[probe] :dsp1 spaces=data,program
+[probe] device :dsp2 absent
+[probe] :screen spaces=
+[probe] dsp1 state items: ASTAT,B0,B1,B10,B11,B12,B13,B14,B15,B2,B3,B4,B5,B6,B7,B8,B9,CURLCNTR,CURPC,DADDR,FADDR,GENPC,I0,I1,I10,I11,I12,I13,I14,I15,I2,I3,I4,I5,I6,I7,I8,I9,IMASK,IRPTL,L0,L1,L10,L11,L12,L13,L14,L15,L2,L3,L4,L5,L6,L7,L8,L9,LSTKP,M0,M1,M10,M11,M12,M13,M14,M15,M2,M3,M4,M5,M6,M7,M8,M9,MODE1,MODE2,PC,PCSTK,PCSTKP,R0,R1,R10,R11,R12,R13,R14,R15,R2,R3,R4,R5,R6,R7,R8,R9,STSTKP,USTAT1,USTAT2
+[probe] === snapshot 1 (periodic calls=60) ===
+[probe] :dsp1 PC=00020004
+[probe] :dsp1 program 00020000 +10000 -> dumps/s1_dsp1_prog.bin
+[probe] :dsp1 data    00400000 +20000 -> dumps/s1_shared.bin
+[probe] :dsp1 data    00500000 +10000 -> dumps/s1_dspsram.bin
+[probe] :dsp1 data    03600000 +200000 -> dumps/s1_cgrom1.bin
+[probe] === snapshot 2 (periodic calls=240) ===
+[probe] :dsp1 PC=00020004
+[probe] :dsp1 program 00020000 +10000 -> dumps/s2_dsp1_prog.bin
+[probe] :dsp1 data    00400000 +20000 -> dumps/s2_shared.bin
+[probe] :dsp1 data    00500000 +10000 -> dumps/s2_dspsram.bin
+[probe] :dsp1 data    03600000 +200000 -> dumps/s2_cgrom1.bin
+[probe] === snapshot 3 (periodic calls=700) ===
+[probe] :dsp1 PC=00020004
+[probe] :dsp1 program 00020000 +10000 -> dumps/s3_dsp1_prog.bin
+[probe] :dsp1 data    00400000 +20000 -> dumps/s3_shared.bin
+[probe] :dsp1 data    00500000 +10000 -> dumps/s3_dspsram.bin
+[probe] :dsp1 data    03600000 +200000 -> dumps/s3_cgrom1.bin
+Average speed: 1036.96% (39 seconds)
+mame exit=0
+== dumps present ==
+   s1_cgrom1.bin 2097152
+   s1_dsp1_prog.bin 65536
+   s1_dspsram.bin 65536
+   s1_shared.bin 131072
+   s2_cgrom1.bin 2097152
+   s2_dsp1_prog.bin 65536
+   s2_dspsram.bin 65536
+   s2_shared.bin 131072
+   s3_cgrom1.bin 2097152
+   s3_dsp1_prog.bin 65536
+   s3_dspsram.bin 65536
+   s3_shared.bin 131072
+
+== program space occupancy ==
+dsp1 s1        size=   65536 nonzero=       0 (  0.0%) first_nz=-1
+dsp1 s2        size=   65536 nonzero=       0 (  0.0%) first_nz=-1
+dsp1 s3        size=   65536 nonzero=       0 (  0.0%) first_nz=-1
+dsp2 s2        MISSING
+
+== stability across snapshots ==
+  s2 vs s1: 0 differing bytes of 65536
+  s2 vs s3: 0 differing bytes of 65536
+
+== first program bytes ==
+dsp1 s2 program @ 0x0 (72 bytes)
+   00 00 00 00 00 00 00 00 00 00 00 00   000000000000 000000000000
+   00 00 00 00 00 00 00 00 00 00 00 00   000000000000 000000000000
+   00 00 00 00 00 00 00 00 00 00 00 00   000000000000 000000000000
+   00 00 00 00 00 00 00 00 00 00 00 00   000000000000 000000000000
+   00 00 00 00 00 00 00 00 00 00 00 00   000000000000 000000000000
+   00 00 00 00 00 00 00 00 00 00 00 00   000000000000 000000000000
+
+== provenance: does the program image appear in a candidate source? ==
+shared@0x400000 size=  131072 nonzero=   15175 ( 11.6%) first_nz=32772
+dspsram@0x500000 size=   65536 nonzero=       0 (  0.0%) first_nz=-1
+cgrom@0x3600000 size= 2097152 nonzero= 2025567 ( 96.6%) first_nz=10
+
+  sampled 0 distinct 8-byte needles from dsp1 program
+    no candidate contains any sampled needle
+  first-32-byte needle in shared@0x400000   : ['0x0', '0x1', '0x2', '0x3', '0x4']
+  first-32-byte needle in dspsram@0x500000  : ['0x0', '0x1', '0x2', '0x3', '0x4']
+  first-32-byte needle in cgrom@0x3600000   : ['0xb00', '0xd20', '0xd21', '0xd22', '0xd23']
+analysis exit=0

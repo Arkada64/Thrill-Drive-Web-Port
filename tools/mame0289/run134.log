@@ -1,0 +1,15 @@
+[p134] screen.width ok=true val=512 | screen.height ok=true val=384
+[p134] screen keys: no-state
+[p134] voodoo keys: no-state
+[p134] konppc keys: no-state
+[p134] frame=510 secs=8 atto=785770000000000000 screen.width=512 screen.height=384 konppc0=nil
+[p134] frame=511 secs=8 atto=802997000000000000 screen.width=512 screen.height=384 konppc0=nil
+[p134] frame=512 secs=8 atto=820224000000000000 screen.width=512 screen.height=384 konppc0=nil
+[p134] frame=513 secs=8 atto=837451000000000000 screen.width=512 screen.height=384 konppc0=nil
+[p134] frame=514 secs=8 atto=854571000000000000 screen.width=512 screen.height=384 konppc0=nil
+[p134] frame=515 secs=8 atto=871691000000000000 screen.width=512 screen.height=384 konppc0=nil
+[p134] frame=516 secs=8 atto=888811000000000000 screen.width=512 screen.height=384 konppc0=nil
+[p134] frame=517 secs=8 atto=905931000000000000 screen.width=512 screen.height=384 konppc0=nil
+[p134] frame=518 secs=8 atto=923051000000000000 screen.width=512 screen.height=384 konppc0=nil
+[p134] done
+Average speed: 100.01% (11 seconds)

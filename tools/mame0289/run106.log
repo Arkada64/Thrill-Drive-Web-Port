@@ -1,0 +1,18 @@
+[p106] debug object: true
+[p106]   bpset            true
+[p106]   bp_set           false
+[p106]   bpclear          true
+[p106]   go               true
+[p106]   step             true
+[p106]   command          false
+[p106]   execution_state  false
+[p106]   console_open     false
+[p106]   bplist           true
+[p106]   bpnum            false
+[p106]   bpenable         true
+[p106] bpset -> ok=true res=1
+[p106] maincpu spaces: program=true data=false io=false opcodes=false cpu=false
+[p106] f=600 writes 7400=20504 7800=0 7d00=396856
+[p106] f=1200 writes 7400=20504 7800=0 7d00=396856
+[p106] f=1500 writes 7400=20504 7800=0 7d00=396856
+Average speed: 84.82% (29 seconds)

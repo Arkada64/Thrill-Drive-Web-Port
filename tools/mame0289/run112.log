@@ -1,0 +1,5 @@
+[p112] boot bp -> ok=true res=1
+[p112] loop bp -> ok=true res=2
+[p112] go -> ok=true res=nil
+[p112] f=100
+[p112] f=200

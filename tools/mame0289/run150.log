@@ -1,0 +1,5 @@
+[p150] frame 505 (trace on): backPorch(0x82)=0x00000000 videoDimensions(0x83)=0x00000000
+[p150] frame 513: backPorch(0x82)=0x00000000 videoDimensions(0x83)=0x00000000
+[p150] frame 516: backPorch(0x82)=0x001B0028 videoDimensions(0x83)=0x01800200
+[p150] trace size 38641
+Average speed: 100.00% (13 seconds)

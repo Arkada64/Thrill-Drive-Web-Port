@@ -1,0 +1,20 @@
+[p145] tap 0x3400000-0x34000FF: ok
+[p145] command-port writes per frame, 505-520:
+[p145]   frame 505: 0
+[p145]   frame 506: 0
+[p145]   frame 507: 0
+[p145]   frame 508: 0
+[p145]   frame 509: 0
+[p145]   frame 510: 0
+[p145]   frame 511: 0
+[p145]   frame 512: 0
+[p145]   frame 513: 0
+[p145]   frame 514: 0
+[p145]   frame 515: 0
+[p145]   frame 516: 0
+[p145]   frame 517: 0
+[p145]   frame 518: 0
+[p145]   frame 519: 0
+[p145]   frame 520: 0
+[p145] total in window: 0
+Average speed: 99.99% (13 seconds)

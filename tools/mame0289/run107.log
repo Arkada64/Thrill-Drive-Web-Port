@@ -1,0 +1,6 @@
+[p107] pass pc=80002d50 addr=74000054
+[p107] pass pc=80002d50 addr=74000000
+[p107] pass pc=80002d50 addr=74000000
+[p107] f=300 hits=0 passes=144 captured=false
+[p107] f=1500 hits=0 passes=144 captured=false
+Average speed: 100.00% (29 seconds)

@@ -1,0 +1,12 @@
+[p29] hook ok=true
+[p29] dumps/p29_prog.bin written (65536 bytes)
+[p29] ppc samples=51 distinct_area=5
+[p29]   queue-loop 8008A71C    35
+[p29]   low code 02000         3
+[p29]   low code 7E000         3
+[p29]   low code 0C000         7
+[p29]   low code 06000         3
+[p29] ppc MSR=00008000 SRR0=8007E16C SRR1=00008000
+[p29] dsp PC samples: 20004 20004 20004 20004 20004 20004 20004 20004
+[p29] dsp MODE1=1000 IMASK=0183
+Average speed: 100.00% (24 seconds)

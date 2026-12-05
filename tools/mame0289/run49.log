@@ -1,0 +1,19 @@
+[p49] hook ok=true
+[p49] f1 new value 00000000
+[p49] f1 new value 00000000
+[p49] mark f=300 spu r=0 w=0 sysW total=395153 off3=0 sysR total=3 pc=8000AA28 exisr=00000000 exier=00000000
+[p49] f590 new value 00000010
+[p49] mark f=600 spu r=0 w=0 sysW total=395153 off3=0 sysR total=3 pc=8008A728 exisr=00000000 exier=00000010
+[p49] --- alias test f=700 ---
+[p49] before: 0x40000000=06 0x00000000=00 0x4000000A=FF 0x0000000A=00
+[p49] control: 0x50000000=00 0x74000800=00 0x7D000000=FF 0x7D000002=FF
+[p49] wrote A5 to 0x40000111: 0x40000111=00 0x00000111=00
+[p49] wrote 3C to 0x00000222: 0x40000222=00 0x00000222=3C
+[p49] wrote 77 to 0x0000000A: 0x0000000A=77 0x4000000A=FF
+[p49] mark f=900 spu r=0 w=0 sysW total=395153 off3=0 sysR total=3 pc=8008A728 exisr=00000000 exier=00000010
+[p49] mark f=1200 spu r=0 w=0 sysW total=395153 off3=0 sysR total=3 pc=8008A740 exisr=00000000 exier=00000010
+[p49] mark f=1500 spu r=0 w=0 sysW total=395153 off3=0 sysR total=3 pc=8008A740 exisr=00000000 exier=00000010
+[p49] mark f=1800 spu r=0 w=0 sysW total=395153 off3=0 sysR total=3 pc=8008A740 exisr=00000000 exier=00000010
+[p49] mark f=2100 spu r=0 w=0 sysW total=395153 off3=0 sysR total=3 pc=8008A728 exisr=00000000 exier=00000010
+[p49] mark f=2400 spu r=0 w=0 sysW total=395153 off3=0 sysR total=3 pc=8008A728 exisr=00000000 exier=00000010
+Average speed: 100.00% (44 seconds)

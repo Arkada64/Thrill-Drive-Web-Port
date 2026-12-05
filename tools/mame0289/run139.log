@@ -1,0 +1,51 @@
+[p139] frame 500: backPorch(0x82)=0x00000000 videoDimensions(0x83)=0x00000000
+[p139] frame 500 scanned shared 0x400000-0x43FFFF: 262143 words, 0 hits
+[p139] frame 505: backPorch(0x82)=0x00000000 videoDimensions(0x83)=0x00000000
+[p139] frame 505 scanned shared 0x400000-0x43FFFF: 262143 words, 0 hits
+[p139] frame 508: backPorch(0x82)=0x00000000 videoDimensions(0x83)=0x00000000
+[p139] frame 508 scanned shared 0x400000-0x43FFFF: 262143 words, 0 hits
+[p139] frame 511: backPorch(0x82)=0x00000000 videoDimensions(0x83)=0x00000000
+[p139] frame 511 scanned shared 0x400000-0x43FFFF: 262143 words, 0 hits
+[p139] frame 513: backPorch(0x82)=0x00000000 videoDimensions(0x83)=0x00000000
+[p139] frame 513 scanned shared 0x400000-0x43FFFF: 262143 words, 0 hits
+[p139] frame 516: backPorch(0x82)=0x001B0028 videoDimensions(0x83)=0x01800200
+[p139] frame 516 scanned shared 0x400000-0x43FFFF: 262143 words, 0 hits
+[p139] scanned internal 0x20040-0x3FFFF (IOP hole skipped): 131007 words, 0 hits
+[p139] scanned internal 0x40000-0x7FFFF: 262143 words, 0 hits
+[p139] scanned 0x3000000-0x300FFFF: 65535 words, 0 hits
+[p139] scanned 0x3600000-0x363FFFF: 262143 words, 0 hits
+[p139] HIT backPorch = 0x001B0028 at 0x02400082
+[p139] HIT videoDimensions = 0x01800200 at 0x02400083
+[p139] HIT backPorch = 0x001B0028 at 0x02400182
+[p139] HIT videoDimensions = 0x01800200 at 0x02400183
+[p139] HIT backPorch = 0x001B0028 at 0x02400282
+[p139] HIT videoDimensions = 0x01800200 at 0x02400283
+[p139] HIT backPorch = 0x001B0028 at 0x02400382
+[p139] HIT videoDimensions = 0x01800200 at 0x02400383
+[p139] HIT backPorch = 0x001B0028 at 0x02400482
+[p139] HIT videoDimensions = 0x01800200 at 0x02400483
+[p139] HIT backPorch = 0x001B0028 at 0x02400582
+[p139] HIT videoDimensions = 0x01800200 at 0x02400583
+[p139] HIT backPorch = 0x001B0028 at 0x02400682
+[p139] HIT videoDimensions = 0x01800200 at 0x02400683
+[p139] HIT backPorch = 0x001B0028 at 0x02400782
+[p139] HIT videoDimensions = 0x01800200 at 0x02400783
+[p139] HIT backPorch = 0x001B0028 at 0x02400882
+[p139] HIT videoDimensions = 0x01800200 at 0x02400883
+[p139] HIT backPorch = 0x001B0028 at 0x02400982
+[p139] HIT videoDimensions = 0x01800200 at 0x02400983
+[p139] HIT backPorch = 0x001B0028 at 0x02400A82
+[p139] HIT videoDimensions = 0x01800200 at 0x02400A83
+[p139] HIT backPorch = 0x001B0028 at 0x02400B82
+[p139] HIT videoDimensions = 0x01800200 at 0x02400B83
+[p139] HIT backPorch = 0x001B0028 at 0x02400C82
+[p139] HIT videoDimensions = 0x01800200 at 0x02400C83
+[p139] HIT backPorch = 0x001B0028 at 0x02400D82
+[p139] HIT videoDimensions = 0x01800200 at 0x02400D83
+[p139] HIT backPorch = 0x001B0028 at 0x02400E82
+[p139] HIT videoDimensions = 0x01800200 at 0x02400E83
+[p139] HIT backPorch = 0x001B0028 at 0x02400F82
+[p139] HIT videoDimensions = 0x01800200 at 0x02400F83
+[p139] scanned voodoo window 0x2400000-0x2400FFF: 4095 words, 32 hits
+[p139] done
+Average speed: 98.34% (17 seconds)

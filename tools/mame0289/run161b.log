@@ -1,0 +1,10 @@
+[p161] resumed, phase 2
+[p161] phase2 halt at f506: ok=true state=run pc0=2003C step:dsp1=2003C bare step=2003C advanced=false
+[p161] phase2: no resume - if a later frame prints, the halt was not honoured
+[p161] phase2 frame 507 (still running)
+[p161] phase2 frame 508 (still running)
+[p161] phase2 frame 509 (still running)
+[p161] phase2 frame 510 (still running)
+[p161] phase2 frame 511 (still running)
+[p161] phase2 frame 512 (still running)
+Average speed: 99.98% (8 seconds)

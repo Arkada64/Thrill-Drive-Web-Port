@@ -1,0 +1,47 @@
+[p58] dspace=true
+[p58] device :voodoo0:voodoo    present=false states=0 space=false
+[p58] device :voodoo0           present=true states=0 space=false
+[p58] device :k033906_1         present=true states=0 space=false
+[p58] device :konppc            present=true states=0 space=false
+[p58] tap shared   write=true read=true
+[p58] tap dataram  write=true read=true
+[p58] tap pci-bar  write=true read=true
+[p58] tap k033906  write=true read=true
+[p58] tap comm     write=true read=true
+[p58] hook ok=true
+[p58] f=500 shared   r=0 w=0
+[p58] f=500 dataram  r=0 w=0
+[p58] f=500 pci-bar  r=0 w=0
+[p58] f=500 k033906  r=0 w=0
+[p58] f=500 comm     r=0 w=0
+[p58] f=1000 shared   r=0 w=0
+[p58] f=1000 dataram  r=0 w=0
+[p58] f=1000 pci-bar  r=0 w=0
+[p58] f=1000 k033906  r=0 w=0
+[p58] f=1000 comm     r=0 w=0
+[p58] f=1500 shared   r=0 w=0
+[p58] f=1500 dataram  r=0 w=0
+[p58] f=1500 pci-bar  r=0 w=0
+[p58] f=1500 k033906  r=0 w=0
+[p58] f=1500 comm     r=0 w=0
+[p58] f=2000 shared   r=0 w=0
+[p58] f=2000 dataram  r=0 w=0
+[p58] f=2000 pci-bar  r=0 w=0
+[p58] f=2000 k033906  r=0 w=0
+[p58] f=2000 comm     r=0 w=0
+[p58] --- shared r=0 w=0 distinctOffsets=0
+[p58]     sample: 
+[p58] --- dataram r=0 w=0 distinctOffsets=0
+[p58]     sample: 
+[p58] --- pci-bar r=0 w=0 distinctOffsets=0
+[p58]     sample: 
+[p58] --- k033906 r=0 w=0 distinctOffsets=0
+[p58]     sample: 
+[p58] --- comm r=0 w=0 distinctOffsets=0
+[p58]     sample: 
+[p58] f=2500 shared   r=0 w=0
+[p58] f=2500 dataram  r=0 w=0
+[p58] f=2500 pci-bar  r=0 w=0
+[p58] f=2500 k033906  r=0 w=0
+[p58] f=2500 comm     r=0 w=0
+Average speed: 99.99% (44 seconds)

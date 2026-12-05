@@ -1,0 +1,6 @@
+[p30] hook ok=true
+[p30] shared nonzero=6535 of 16384 head=00020003 010000C0 010000C0 F5D9F5D9 00030100 00C00100 00C0F5D9 F5D90040
+[p30] prog   nonzero=24 of 32 head=650D1213 CC008100 01000000 00000000 00000026 00000000 00000000 00000000
+[p30] identical nonzero words in first 0x100: 0
+[p30] shared tap installed at start: true
+Average speed: 100.00% (24 seconds)

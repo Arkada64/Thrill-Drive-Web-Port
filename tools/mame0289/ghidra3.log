@@ -1,0 +1,92 @@
+INFO  Using log config file: jar:file:/D:/Rare%20Game/tools/ghidra/ghidra_12.2_PUBLIC/Ghidra/Framework/Generic/lib/Generic.jar!/generic.log4j.xml (LoggingInitialization)  
+INFO  Using log file: C:\Users\Ark\AppData\Roaming\ghidra\ghidra_12.2_PUBLIC\application.log (LoggingInitialization)  
+INFO  Loading user preferences: C:\Users\Ark\AppData\Roaming\ghidra\ghidra_12.2_PUBLIC\preferences (Preferences)  
+INFO  Searching for classes... (ClassSearcher)  
+INFO  Class search complete (1818 ms) (ClassSearcher)  
+INFO  Initializing SSL Context (DefaultSSLContextInitializer)  
+INFO  Initializing Random Number Generator... (SecureRandomFactory)  
+INFO  Random Number Generator initialization complete: SHA1PRNG (SecureRandomFactory)  
+INFO  Loaded 53 trusted CA certificates from the OS trust store. (DefaultTrustManagerFactory)  
+INFO  Loaded 111 trusted CA certificates from the Java default trust store. (DefaultTrustManagerFactory)  
+INFO  Headless startup complete (9133 ms) (AnalyzeHeadless)  
+INFO  Class searcher loaded 96 extension points (47 false positives) (ClassSearcher)  
+INFO  HEADLESS Script Paths:
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Debug\Debugger-rmi-trace\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\BytePatterns\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\Decompiler\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\GnuDemangler\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\SystemEmulation\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\FileFormats\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\Swift\ghidra_scripts
+    C:\Users\Ark\AppData\Local\Temp\thrilld
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\VersionTracking\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Processors\DATA\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Processors\8051\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\PDB\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Processors\Atmel\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\PyGhidra\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\BSim\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Processors\PIC\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Debug\Debugger\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\WildcardAssembler\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Processors\JVM\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\MicrosoftCodeAnalyzer\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\FunctionID\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\Base\ghidra_scripts
+    D:\Rare Game\tools\ghidra\ghidra_12.2_PUBLIC\Ghidra\Features\DecompilerDependent\ghidra_scripts (HeadlessAnalyzer)  
+INFO  HEADLESS: execution starts (HeadlessAnalyzer)  
+INFO  Creating project: C:\Users\Ark\AppData\Local\Temp\thrilld\proj2\ram (HeadlessAnalyzer)  
+INFO  Creating project: C:\Users\Ark\AppData\Local\Temp\thrilld\proj2\ram (DefaultProject)  
+INFO  REPORT: Processing input files:  (HeadlessAnalyzer)  
+INFO       project: C:\Users\Ark\AppData\Local\Temp\thrilld\proj2\ram (HeadlessAnalyzer)  
+INFO  IMPORTING: file:///C:/Users/Ark/AppData/Local/Temp/thrilld/ram.bin (HeadlessAnalyzer)  
+INFO  Successfully applied "-loader-baseAddr" to "Base Address" (old: "null", new: "0x0") (ProgramLoader)  
+INFO  Using Loader: Raw Binary (ProgramLoader)  
+INFO  Using Language/Compiler: PowerPC:BE:32:default:default (ProgramLoader)  
+INFO  Using Library Search Path: [., C:\WINDOWS\SysWOW64, C:\Program Files\Java\jdk-25.0.4.1\bin, C:\WINDOWS\Sun\Java\bin, C:\WINDOWS\system32, C:\WINDOWS, C:\Users\Ark\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\ucrt64\bin, C:\Users\Ark\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\usr\bin, C:\Users\Ark\bin, C:\VulkanSDK\1.4.363.0\Bin, C:\Program Files\Common Files\Oracle\Java\javapath, C:\Program Files\Meta Horizon\Support\oculus-runtime, C:\Windows\system32, C:\Windows, C:\Windows\System32\Wbem, C:\Windows\System32\WindowsPowerShell\v1.0\, C:\Windows\System32\OpenSSH\, C:\Program Files\NVIDIA Corporation\NVIDIA App\NvDLISR, C:\Program Files (x86)\NVIDIA Corporation\PhysX\Common, C:\Program Files\dotnet\, C:\WINDOWS\System32\Wbem, C:\WINDOWS\System32\WindowsPowerShell\v1.0\, C:\WINDOWS\System32\OpenSSH\, C:\Program Files\Git\cmd, C:\Program Files\nodejs\, C:\Program Files\CMake\bin, C:\Program Files (x86)\Windows Kits\10\Windows Performance Toolkit\, C:\Program Files\GitHub CLI\, C:\Users\Ark\AppData\Local\Programs\Python\Python312\Scripts\, C:\Users\Ark\AppData\Local\Programs\Python\Python312\, C:\Users\Ark\AppData\Local\Programs\Python\Launcher\, C:\Users\Ark\.cargo\bin, C:\Users\Ark\AppData\Local\Microsoft\WindowsApps, C:\Users\Ark\AppData\Local\Python\bin, C:\Users\Ark\AppData\Roaming\npm, C:\Users\Ark\AppData\Local\Microsoft\WinGet\Links, C:\Users\Ark\.dotnet\tools, C:\Users\Ark\AppData\Local\Programs\@codebufffreebuff-desktop\resources\bun] (ProgramLoader)  
+INFO  IMPORTING: Loaded 0 additional files (HeadlessAnalyzer)  
+INFO  ANALYZING all memory and code: file:///C:/Users/Ark/AppData/Local/Temp/thrilld/ram.bin (HeadlessAnalyzer)  
+INFO  Packed database cache: C:\Users\Ark\AppData\Local\ghidra\packed-db-cache (PackedDatabaseCache)  
+INFO  Applied data type archive: generic_clib (ApplyDataArchiveAnalyzer)  
+INFO  -----------------------------------------------------
+    ASCII Strings                              0.860 secs
+    Apply Data Archives                        1.022 secs
+    Call-Fixup Installer                       0.027 secs
+    Create Address Tables                      0.142 secs
+    Create Address Tables - One Time          13.933 secs
+    Create Function                            0.882 secs
+    Data Reference                             4.459 secs
+    Decompiler Switch Analysis                11.450 secs
+    Demangler GNU                              0.003 secs
+    Disassemble                                2.328 secs
+    Disassemble Entry Points                   0.002 secs
+    Embedded Media                             0.056 secs
+    External Entry References                  0.001 secs
+    Function ID                                0.122 secs
+    Function Start Pre Search                  0.244 secs
+    Function Start Search                      0.108 secs
+    Function Start Search After Code           0.141 secs
+    Function Start Search After Data           0.046 secs
+    Function Start Search delayed - One Time   0.001 secs
+    Non-Returning Functions - Discovered       0.263 secs
+    PowerPC Constant Reference Analyzer        5.058 secs
+    Reference                                  5.077 secs
+    Shared Return Calls                        0.349 secs
+    Source Language Support                    0.004 secs
+    Stack                                      2.627 secs
+    Subroutine References                      3.154 secs
+-----------------------------------------------------
+     Total Time   52 secs
+-----------------------------------------------------
+ (AutoAnalysisManager)  
+INFO  REPORT: Analysis succeeded for file: file:///C:/Users/Ark/AppData/Local/Temp/thrilld/ram.bin (HeadlessAnalyzer)  
+INFO  REPORT: Execute script: DumpRamRefs.java 'C:/Users/Ark/AppData/Local/Temp/thrilld/ram_refs.txt'  (HeadlessAnalyzer)  
+INFO  SCRIPT: C:\Users\Ark\AppData\Local\Temp\thrilld\DumpRamRefs.java (HeadlessAnalyzer)  
+INFO  DumpRamRefs.java> disassembly pass done (GhidraScript)  
+INFO  DumpRamRefs.java> wrote C:/Users/Ark/AppData/Local/Temp/thrilld/ram_refs.txt cg=52 data=4 (GhidraScript)  
+INFO  ANALYZING changes made by post scripts: file:///C:/Users/Ark/AppData/Local/Temp/thrilld/ram.bin (HeadlessAnalyzer)  
+INFO  REPORT: Post-analysis succeeded for file: file:///C:/Users/Ark/AppData/Local/Temp/thrilld/ram.bin (HeadlessAnalyzer)  
+INFO  /ram.bin: file created (Ark) (LocalFileSystem)  
+INFO  REPORT: Save succeeded for: /ram.bin (ram:/ram.bin) (HeadlessAnalyzer)  
+INFO  REPORT: Import succeeded (HeadlessAnalyzer)  
+done=0

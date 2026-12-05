@@ -1,0 +1,78 @@
+[p55] hook ok=true
+[p55] f=60 tick=0xAAAAAAAA globalState=0xAAAAAAAA ptr=AAAAAAAA
+[p55] f=120 tick=0x00000000 globalState=0x00000000 ptr=0019BD30
+[p55] f=180 tick=0x00000000 globalState=0x00000000 ptr=0019BD30
+[p55] f=240 tick=0xFFFFFFFF globalState=0x00000000 ptr=00000000
+[p55] f=300 tick=0xFFFFFFFF globalState=0x00000000 ptr=00000000
+[p55] f=360 tick=0xFFFFFFFF globalState=0x00000000 ptr=00000000
+[p55] f=420 tick=0xFFFFFFFF globalState=0x00000000 ptr=00000000
+[p55] f=480 tick=0xFFFFFFFF globalState=0x00000000 ptr=00000000
+[p55] f=540 tick=0xFFFFFFFF globalState=0x00000000 ptr=78000000
+[p55] f=600 tick=0x00000009 globalState=0x00000000 ptr=78000000
+[p55] f=660 tick=0x00000045 globalState=0x00000000 ptr=78000020
+[p55] f=720 tick=0x00000081 globalState=0x00000000 ptr=78000020
+[p55] f=780 tick=0x000000BD globalState=0x00000000 ptr=78000020
+[p55] f=840 tick=0x000000F9 globalState=0x00000000 ptr=78000020
+[p55] f=900 tick=0x00000135 globalState=0x00000000 ptr=7800000E
+[p55] f=960 tick=0x00000171 globalState=0x00000001 ptr=78000020
+[p55] f=1020 tick=0x000001AD globalState=0x00000001 ptr=78000020
+[p55] f=1080 tick=0x000001E9 globalState=0x00000000 ptr=780018EE
+[p55] f=1140 tick=0x00000225 globalState=0x00000000 ptr=7800147E
+[p55] f=1200 tick=0x00000261 globalState=0x00000000 ptr=7800142E
+[p55] f=1260 tick=0x0000029D globalState=0x00000000 ptr=78002E2C
+[p55] f=1320 tick=0x000002D9 globalState=0x00000000 ptr=78002C16
+[p55] f=1380 tick=0x00000315 globalState=0x00000000 ptr=78000182
+[p55] f=1440 tick=0x00000351 globalState=0x00000000 ptr=78001A82
+[p55] f=1500 tick=0x0000038D globalState=0x00000000 ptr=780036DE
+[p55] f=1560 tick=0x000003C9 globalState=0x00000000 ptr=78003504
+[p55] f=1620 tick=0x00000405 globalState=0x00000000 ptr=7800016E
+[p55] f=1680 tick=0x00000441 globalState=0x00000000 ptr=780017FE
+[p55] f=1740 tick=0x0000047D globalState=0x00000000 ptr=780016E8
+[p55] f=1800 tick=0x000004B9 globalState=0x00000000 ptr=7800368E
+[p55] f=1860 tick=0x000004F5 globalState=0x00000000 ptr=780001AA
+[p55] f=1920 tick=0x00000531 globalState=0x00000000 ptr=780013A4
+[p55] f=1980 tick=0x0000056D globalState=0x00000000 ptr=780011B6
+[p55] f=2040 tick=0x000005A9 globalState=0x00000000 ptr=78002E08
+[p55] f=2100 tick=0x000005E5 globalState=0x00000000 ptr=78001AB2
+[p55] f=2160 tick=0x00000621 globalState=0x00000000 ptr=78001F74
+[p55] f=2220 tick=0x0000065D globalState=0x00000000 ptr=78001100
+[p55] f=2280 tick=0x00000699 globalState=0x00000000 ptr=78000196
+[p55] f=2340 tick=0x000006D5 globalState=0x00000000 ptr=7800267C
+[p55] f=2400 tick=0x00000711 globalState=0x00000000 ptr=780024CA
+[p55] f=2460 tick=0x0000074D globalState=0x00000000 ptr=78002E6C
+[p55] f=2520 tick=0x00000789 globalState=0x00000000 ptr=78003198
+[p55] f=2580 tick=0x000007C5 globalState=0x00000000 ptr=78002FB8
+[p55] f=2640 tick=0x00000801 globalState=0x00000000 ptr=7800000E
+[p55] f=2700 tick=0x0000083D globalState=0x00000000 ptr=780000EA
+[p55] f=2760 tick=0x00000879 globalState=0x00000000 ptr=7800017E
+[p55] f=2820 tick=0x000008B5 globalState=0x00000000 ptr=780017A0
+[p55] f=2880 tick=0x000008F1 globalState=0x00000000 ptr=78001264
+[p55] f=2940 tick=0x0000092D globalState=0x00000000 ptr=780012DE
+[p55] f=3000 tick=0x00000969 globalState=0x00000000 ptr=7800189C
+[p55] f=3060 tick=0x000009A5 globalState=0x00000000 ptr=78001404
+[p55] f=3120 tick=0x000009E1 globalState=0x00000000 ptr=7800146A
+[p55] f=3180 tick=0x00000A1D globalState=0x00000000 ptr=78001A16
+[p55] f=3240 tick=0x00000A59 globalState=0x00000000 ptr=78001644
+[p55] f=3300 tick=0x00000A95 globalState=0x00000000 ptr=78001280
+[p55] --- stage report at f=3300 ---
+[p55] stage boot poll 800022B0       hits=407
+[p55] stage cg control 80006720      hits=0
+[p55] stage dispatcher 80000500      hits=0
+[p55] stage idle 8008A71C            hits=2145
+[p55] stage list helpers 80008F78    hits=0
+[p55] stage per-frame 80004E068      hits=0
+[p55] stage vblank isr 8000202C      hits=0
+[p55] page 8008A000 x2145
+[p55] page 80002000 x420
+[p55] page 8000A000 x265
+[p55] page FF000000 x201
+[p55] page 8000C000 x88
+[p55] page 80004000 x63
+[p55] page 80006000 x40
+[p55] page 8007E000 x28
+[p55] page 80054000 x20
+[p55] page 80053000 x11
+[p55] f=3360 tick=0x00000AD1 globalState=0x00000000 ptr=7800102A
+[p55] f=3420 tick=0x00000B0D globalState=0x00000000 ptr=780015BC
+[p55] f=3480 tick=0x00000B49 globalState=0x00000000 ptr=78001154
+Average speed: 99.99% (59 seconds)

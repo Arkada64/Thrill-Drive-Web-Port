@@ -1,0 +1,6 @@
+[p6] probe6 armed
+[p6] wrote dumps/ram.bin
+[p6] rom@7F000000 ok=true
+[p6] maincpu PC at dump = 8000AA10
+Average speed: 456.75% (15 seconds)
+exit=0

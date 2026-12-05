@@ -1,0 +1,9 @@
+[p81] f=205 ram0=00000000 ram3=0000 status=F4 adc_w=00
+[p81] f=420 ram0=00000000 ram3=0000 status=F4 adc_w=00
+[p81] f=480 ram0=00000000 ram3=0000 status=F4 adc_w=00
+[p81] f=485 ram0=00000000 ram3=0000 status=F4 adc_w=00
+[p81] f=490 ram0=00000000 ram3=0000 status=F4 adc_w=00
+[p81] f=500 ram0=00000000 ram3=0000 status=F4 adc_w=00
+[p81] f=520 ram0=00000000 ram3=0000 status=F4 adc_w=00
+[p81] f=600 ram0=00000000 ram3=0000 status=F4 adc_w=00
+Average speed: 100.00% (11 seconds)

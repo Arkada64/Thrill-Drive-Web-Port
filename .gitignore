@@ -1,0 +1,32 @@
+# Nothing in this repository is a ROM, an emulator build, or game-derived data.
+# The project analyses a cabinet's own ROMs, which stay on the machine that owns them.
+
+# The ROM set itself
+/thrilldgkk/
+*.zip
+*.chd
+
+# Emulator and analysis tools (hundreds of MB, and downloadable upstream)
+/tools/mame0289/*
+!/tools/mame0289/*.lua
+!/tools/mame0289/*.log
+!/tools/mame0289/README.md
+!/tools/mame0289/debug-capture.md
+/tools/ghidra/ghidra_12.2_PUBLIC/
+
+# Runtime captures: RAM dumps, screenshots, NVRAM images, recording
+/tools/mame0289/dumps/
+/tools/mame0289/snap/
+/tools/mame0289/nvram/
+*.mng
+*.png
+*.bin
+
+# Game-derived fixtures (regenerate with the probes described in the READMEs)
+/tools/fixtures/
+
+# Editor / OS noise
+.freebuff/
+Thumbs.db
+desktop.ini
+node_modules/

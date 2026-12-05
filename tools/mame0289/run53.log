@@ -1,0 +1,20 @@
+[p53] devices(17): : :adc12138 :audiocpu :dsp1 :gn676_lan :jvs_host :k033906_1 :k037122_0 :k056800 :konppc :m48t58 :maincpu :rfsnd :screen :speaker :voodoo0 :watchdog
+[p53] dsp device: false
+[p53] hook ok=true
+[p53] mark f=600 pc=8008A728 samples=599 listMoves=9
+[p53] mark f=600 desc=8025030C listPtr=78000000 moves=9 shared[0..3]=00000003 010000C0 010000C0 FE45FE45
+[p53] mark f=1200 pc=8008A740 samples=1199 listMoves=51
+[p53] mark f=1200 desc=8025030C listPtr=7800142E moves=51 shared[0..3]=00020003 010000C0 010000C0 F5D9F5D9
+[p53] mark f=1800 pc=8008A740 samples=1799 listMoves=136
+[p53] mark f=1800 desc=8025030C listPtr=7800368E moves=136 shared[0..3]=00020003 010000C0 010000C0 FE45FE45
+[p53] mark f=2400 pc=8008A728 samples=2399 listMoves=223
+[p53] mark f=2400 desc=8025030C listPtr=780024CA moves=223 shared[0..3]=00020003 010000C0 010000C0 FE67FE67
+[p53] mark f=3000 pc=8008A72C samples=2999 listMoves=321
+[p53] mark f=3000 desc=8025030C listPtr=7800189C moves=321 shared[0..3]=00020003 010000C0 010000C0 FCD4FCD4
+[p53] mark f=3600 pc=800022B4 samples=3599 listMoves=436
+[p53] mark f=3600 desc=8025030C listPtr=78001A5A moves=436 shared[0..3]=00020003 010000C0 010000C0 FCD4FCD4
+[p53] mark f=4200 pc=8008A720 samples=4199 listMoves=519
+[p53] mark f=4200 desc=8025030C listPtr=78000182 moves=519 shared[0..3]=00020003 010000C0 010000C0 FE45FE45
+[p53] mark f=4800 pc=800022B4 samples=4799 listMoves=602
+[p53] mark f=4800 desc=8025030C listPtr=780011FA moves=602 shared[0..3]=00020003 010000C0 010000C0 FD05FD05
+Average speed: 100.00% (89 seconds)

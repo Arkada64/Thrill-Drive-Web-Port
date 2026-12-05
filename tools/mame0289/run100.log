@@ -1,0 +1,18 @@
+[p100] f=560 ctr=FFFFFFFF cursor=78000000 len=0000 writes=0 top=
+[p100] f=580 ctr=FFFFFFFF cursor=78000000 len=0000 writes=0 top=
+[p100] f=600 ctr=00000009 cursor=78000000 len=0000 writes=0 top=
+[p100] f=600 LIST 
+[p100] f=620 ctr=0000001D cursor=78000020 len=0020 writes=0 top=
+[p100] f=620 LIST 0002 0003 0100 00C0 0100 00C0 FE45 FE45 0001 0000 0000 FFFF 0003 467B 0003 467B
+[p100] f=640 ctr=00000031 cursor=78000020 len=0020 writes=0 top=
+[p100] f=640 LIST 0002 0003 0100 00C0 0100 00C0 FE45 FE45 0001 0000 0000 FFFF 0003 467B 0003 467B
+[p100] f=660 ctr=00000045 cursor=78000020 len=0020 writes=0 top=
+[p100] f=680 ctr=00000059 cursor=78000020 len=0020 writes=0 top=
+[p100] f=700 ctr=0000006D cursor=78000020 len=0020 writes=0 top=
+[p100] f=700 LIST 0002 0003 0100 00C0 0100 00C0 FE45 FE45 0001 0000 0000 FFFF 0003 467B 0003 467B
+[p100] f=720 ctr=00000081 cursor=78000020 len=0020 writes=0 top=
+[p100] f=740 ctr=00000095 cursor=78000020 len=0020 writes=0 top=
+[p100] f=760 ctr=000000A9 cursor=78000020 len=0020 writes=0 top=
+[p100] f=780 ctr=000000BD cursor=78000020 len=0020 writes=0 top=
+[p100] f=800 ctr=000000D1 cursor=78000020 len=0020 writes=0 top=
+Average speed: 100.01% (15 seconds)

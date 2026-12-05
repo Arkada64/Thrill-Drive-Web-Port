@@ -1,0 +1,9 @@
+w tap: true
+[p83] pool=80251BAC len=1C34 p68=802537E4
+[p83] bulk writes n=0 lo=- hi=-
+[p83] hdr none
+[p83] mark none
+[p83] sysw none
+[p83] lanw none
+[p83] lanr none
+Average speed: 99.98% (13 seconds)

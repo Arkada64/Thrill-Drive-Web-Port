@@ -1,0 +1,14 @@
+[p47] spu taps ok=true
+[p47] hook ok=true
+[p47] f1 new value 00000000
+[p47] f1 new value 00000000
+[p47] f590 new value 00000010
+[p47] mark f=600 spu r=0 w=0 sysreg0w=0 in2r=0 pc=8008A728 exisr=00000000 exier=00000010
+[p47] mark f=1200 spu r=0 w=0 sysreg0w=0 in2r=0 pc=8008A740 exisr=00000000 exier=00000010
+[p47] mark f=1800 spu r=0 w=0 sysreg0w=0 in2r=0 pc=8008A740 exisr=00000000 exier=00000010
+[p47] mark f=2400 spu r=0 w=0 sysreg0w=0 in2r=0 pc=8008A728 exisr=00000000 exier=00000010
+[p47] mark f=3000 spu r=0 w=0 sysreg0w=0 in2r=0 pc=8008A72C exisr=00000000 exier=00000010
+[p47] mark f=3600 spu r=0 w=0 sysreg0w=0 in2r=0 pc=800022B4 exisr=00000000 exier=00000010
+[p47] mark f=4200 spu r=0 w=0 sysreg0w=0 in2r=0 pc=8008A720 exisr=00000000 exier=00000010
+[p47] mark f=4800 spu r=0 w=0 sysreg0w=0 in2r=0 pc=800022B4 exisr=00000000 exier=00000010
+Average speed: 100.00% (89 seconds)

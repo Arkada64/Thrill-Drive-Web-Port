@@ -1,0 +1,19 @@
+[p5] probe5 armed
+[p5] samples=500 distinct_pages=14
+[p5]   page 80000000  x1
+[p5]   page 80004700  x9
+[p5]   page 80006900  x3
+[p5]   page 8000AA00  x252
+[p5]   page 80053A00  x1
+[p5]   page 80053F00  x10
+[p5]   page 80054000  x20
+[p5]   page 800A8800  x2
+[p5]   page 800A8900  x1
+[p5]   page FF000700  x55
+[p5]   page FF000800  x46
+[p5]   page FF000C00  x39
+[p5]   page FF000D00  x49
+[p5]   page FF000E00  x12
+[p5] dsp1 PC=00020004
+Average speed: 332.66% (19 seconds)
+exit=0

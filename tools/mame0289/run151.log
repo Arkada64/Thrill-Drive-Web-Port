@@ -1,0 +1,6 @@
+[p151] trace+action on: true nil
+[p151] frame 505: backPorch(0x82)=0x00000000 videoDimensions(0x83)=0x00000000
+[p151] frame 513: backPorch(0x82)=0x00000000 videoDimensions(0x83)=0x00000000
+[p151] frame 516: backPorch(0x82)=0x001B0028 videoDimensions(0x83)=0x01800200
+[p151] trace size 38641
+Average speed: 100.00% (13 seconds)

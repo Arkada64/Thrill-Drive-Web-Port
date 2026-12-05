@@ -1,0 +1,13 @@
+﻿Soft reset
+[:audiocpu] ':audiocpu' (001652): unmapped program memory write to 480002 = 0101 & 00FF
+[:audiocpu] ':audiocpu' (001656): unmapped program memory write to 480002 = 5050 & 00FF
+[:audiocpu] ':audiocpu' (00165A): unmapped program memory write to 480004 = 0202 & 00FF
+[:audiocpu] ':audiocpu' (001660): unmapped program memory write to 480006 = 4343 & 00FF
+[:audiocpu] ':audiocpu' (001666): unmapped program memory write to 480002 = 4F4F & 00FF
+[:audiocpu] ':audiocpu' (00166A): unmapped program memory write to 480002 = 0505 & 00FF
+[:audiocpu] ':audiocpu' (00166A): unmapped program memory read from 480000 & 00FF
+[:voodoo0] ':dsp1' (02028C): Unexpected write to register vRetrace[1.81] = 00000000
+[:voodoo0] ':dsp1' (02028C): Unimplemented write to register maxRgbDelta[1.8C] = 00000000
+[:voodoo0] hSync=39-603, bp=42, vis=512  vSync=6-422, bp=27, vis=384
+[:voodoo0] Horiz: 42-553 (644 total)  Vert: 27-410 (428 total) -- [:voodoo0] Medium resolution, 58.411215 Hz
+[:voodoo0] yoffs: 27 vsyncstart: 422 vsyncstop: 0
