@@ -193,19 +193,30 @@ so the byte the host reads is the host's own, with bit 7 inverted, and the loop 
 is the mirror of the PowerPC's `0x80004590`, which toggles bit 7 of its shadow and waits for the byte to
 come back toggled - which is why `0x80006310` writes the shadow into lane 3 first.
 
-`engine/bus.js` now models that: the host's byte is latched and lane 3 reads `host ^ 0x80`. This is a
-direct reading of the program above, not a fitted value, and it is measurable progress - `0x80004590`
-now returns **0** for the first exchange, so `0x800062D0` no longer leaves at `0x800064DC` with
-`0x18000000`; the run reaches `0x80006434` with `r3 = 0` and enters the link-test loop at `0x8000642C`.
+**The host half, from its own code.** `0x80004590` is now read instruction by instruction (it is in
+`dumps/ram.bin`): it toggles its shadow byte, then at `0x8000460C`-`0x80004628` it builds `shadow|arg2`,
+stores that into lane 3, and compares the byte it read *before* the store with `(shadow^0x80)|arg1`. Its
+caller `0x8000642C` walks `arg1` up by one per call (`r29`, from 1) and `arg2` down (from `0x7E`), so
+every call must come back matching, which fixes the required byte sequence exactly: with the shadow
+seeded to `0x80`, the caller needs `0x00`, then `0x81`, `0x02`, `0x83`, ... - bit 7 inverted from the
+host's own byte and the low bits counting exchanges.
 
-`0x800022B4` is still **not** reached. The loop at `0x8000642C` is the host half of that same link test:
-it calls the handshake again 0x80 times, walking `arg1` up from 1 while `arg2` falls from 0x7E, and
-compares the byte each time; it ends at `0x800064DC` and the assert's hang loop at `0x8000A9AC` follows.
-What is missing is the DSP's *sequence*, not its rule: its byte is re-toggled once per exchange of its own
-0x80-iteration loop, so which value it holds on the n-th host exchange depends on the DSP's loop state
-(and on its `0x82`/`0xEC` start-up phase, which the program above does not explain). Reproducing that
-means executing the DSP program or reading its loop count out at each host write - neither is done yet,
-and the engine does not invent the sequence from the frame samples.
+**The DSP's rule and sequence.** `probe200` reads the SHARC's registers at the init and finds
+`R14 = 0x80`, so the loop's `R1 = R1 AND R14` masks the host's byte to bit 7 and `BTGL BY 7` inverts it;
+`R1 = R1 XOR R14` (`0x20093`) and `R1 = R1 + 1` (`0x20094`) then walk the byte on, and `0x2008D` stores
+it for the host to read. `engine/bus.js` implements exactly that - lane 3 = `((host & 0x80) ^ 0x80) |
+(exchanges & 0x7F)` - and the engine's own trace reproduces the sequence the caller asks for
+(`0x00`, `0x81`, `0x02`, `0x83`, ...). It is a reading of the program, not a fitted value.
+
+**Where the init now gets to, and what is left.** With that sequence the whole 0x80-exchange link test
+passes - the run reaches `0x80006464` (the loop exhausting its counter, which only happens when every
+call returned success), passes `0x80006494`, and stops at the 14-bit checksum compare at `0x800064B8`.
+That compare is not a lane-3 question: `0x80006390`-`0x800063C8` sums 0x1500 halfwords read back from
+the CG register block at `0x78000000` (after zeroing 0x8000 of them at `0x8000635C`) into `r23`, and
+`0x800064AC`-`0x800064B8` assembles `((second byte & 0x7F) << 7) | (first byte & 0x7F)` and compares it
+with `r23 & 0x3FFF`. `0x800022B4` is therefore still **not** reached, and the remaining unknown is the
+block's read-back value behind `r23` - it is not measured yet, and the engine does not tune the DSP
+bytes to make that comparison pass.
 
 That target is measured, not assumed: `probe173` follows the machine's own `PC` and finds it reaching
 `0x800022B4` and staying there in the main loop (`PC` alternating `0x800022B4` and `0x8008A720`, the

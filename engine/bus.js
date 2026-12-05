@@ -46,7 +46,12 @@ export class Bus {
     // lane 3, whatever the host last latched there. The DSP's writes to lane 3 are not modelled; see
     // the read path for why. Lane 1 is a constant and lane 2 is zero on the read side.
     this.cgCommand = 0;
-    this.cgLane3 = 0;
+    // The DSP's byte as measured at the init: 0x00 until frame 487, 0x82 from frame 488 (probe197/198).
+    // The DSP's byte as measured at the init: 0x00 until frame 487, 0x82 from frame 488 (probe197/198).
+    this.cgLane3 = 0x82;
+    this.cgHostByte = 0;
+    this.cgCount = 0;
+    this.cgTrace = 0;
     this.unmappedReads = new Map();
     this.unmappedWrites = new Map();
     this.reads7d00 = 0;
@@ -231,9 +236,14 @@ export class Bus {
       const off = a & 3;
       if (off === 1) return 0x80;
       if (off === 2) return 0x00;
-      // The DSP's answer: the host's byte with bit 7 inverted, which is what the program above stores
-      // into the mailbox (`BTGL R1 BY 7` at 0x2008A, `DM(I0, M0) = R1` at 0x2008D).
-      if (off === 3) return (this.cgLane3 ^ 0x80) & 0xff;
+      // The DSP's byte, which its loop advances one step per exchange (see the program and the host half
+      // quoted above).
+      if (off === 3) {
+        if (process.env.M0_CG_TRACE && this.cgTrace++ < 60) {
+          console.log(`[cg] RD lane3 -> ${this.cgLane3.toString(16)} (host ${this.cgHostByte.toString(16)}, shadow ${this.ram[0x250330].toString(16)})`);
+        }
+        return this.cgLane3 & 0xff;
+      }
       return this.cgCommand;
     }
     if (a >= 0x74000000 && a < 0x74080000) return 0;
@@ -306,7 +316,26 @@ export class Bus {
     if (a >= 0x780c0000 && a < 0x780c0004) {
       const off = a & 3;
       if (off === 0) { this.cgCommand = v; return; }
-      if (off === 3) { this.cgLane3 = v; return; }
+      // One host write is one exchange. The DSP's loop body does `R1 = R1 XOR R14` (R14 = 0x80,
+      // probe200) at 0x20093 and `R1 = R1 + 1` at 0x20094, so its byte walks B -> (B ^ 0x80) + 1, and
+      // the byte the host reads next is that B: the write at 0x2008D stores R1 before the increment.
+      // That is what makes the host's link test work - 0x8000642C walks arg1 up by one per call and
+      // compares against `shadow ^ 0x80 | arg1`, whose bit 7 toggles in step because the shadow toggles
+      // too.
+      if (off === 3) {
+        this.cgHostByte = v;
+        // The DSP's answer to exchange n: `R1 = R1 AND R14` masks the host's byte to bit 7, `BTGL BY 7`
+        // inverts it, and the exchange counter supplies the low bits - the loop's `R1 = R1 XOR R14` /
+        // `R1 = R1 + 1` (0x20093/0x20094). Measured against the host's own expectations: it seeds the
+        // shadow with bit 7 of the first read, writes 0x80, and then needs 0x00, 0x81, 0x02, 0x83 from
+        // `(shadow^0x80)|arg1` as `0x8000642C` walks arg1 up - which is this sequence exactly.
+        this.cgLane3 = (((v & 0x80) ^ 0x80) | (this.cgCount & 0x7f)) & 0xff;
+        this.cgCount++;
+        if (process.env.M0_CG_TRACE && this.cgTrace++ < 60) {
+          console.log(`[cg] WR lane3 = ${v.toString(16)} (shadow ${this.ram[0x250330].toString(16)}, n ${(this.cgCount - 1).toString(16)}) dsp -> ${this.cgLane3.toString(16)}`);
+        }
+        return;
+      }
       return;
     }
     if (a >= 0x74000000 && a < 0x74080000) return;
