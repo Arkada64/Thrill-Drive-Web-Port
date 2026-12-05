@@ -79,6 +79,15 @@ export class Bus {
     map.set(page, (map.get(page) || 0) + 1);
   }
 
+  // The sum the host takes at 0x80006390 and the CG program takes at 0x20096: 0x1500 halfwords of
+  // the block, one program byte per halfword. Kept as a real sum of the block rather than a constant
+  // so it moves with whatever the uploader at 0x80006380 wrote.
+  cgBlockSum() {
+    let s = 0;
+    for (let i = 0; i < 0x1500; i++) s = (s + this.read16((0x78000000 + i * 2) >>> 0)) >>> 0;
+    return s;
+  }
+
   read8(a) {
     a >>>= 0;
     if (a >= RAM_BASE && a < RAM_BASE + RAM_SIZE) return this.ram[a - RAM_BASE];
@@ -243,8 +252,24 @@ export class Bus {
       const off = a & 3;
       if (off === 1) return 0x80;
       if (off === 2) return 0x00;
-      // The DSP's byte: what the loop above last stored, advanced one step per host write.
-      if (off === 3) return this.cgLane3 & 0xff;
+      // The DSP's byte: what the loop above last stored, advanced one step per host write - except
+      // for the two reads the host makes after the loop, which carry its checksum (below).
+      if (off === 3) {
+        // The loop's 0x80 exchanges are done once the host has made 0x81 writes (the shadow write at
+        // 0x80006310 is the first). The program then leaves 0x20086 for 0x20096-0x200A5, which sums
+        // 0x380 program words from 0x20000 into R8 and sends bits 0-6 and then 7-13 through the sender
+        // at 0x20046; the host's two following calls (0x8000646C/0x800064A0, both with arg1 = arg2 =
+        // 0) read those two pieces and 0x800064AC packs them back as `(b2 & 0x7F) << 7 | (b1 & 0x7F)`.
+        // The sum is the host's own: 0x80006390 adds 0x1500 halfwords of the block at 0x78000000,
+        // which holds one program byte per halfword, so both sides add the same bytes - probe204 reads
+        // R8 = 0x2FCC9 on the machine, the value the engine's block gives here. Bit 7 is the DSP's
+        // USTAT1 echo (0x20046 toggles it) and is masked off by the host, so it is left clear.
+        if (this.cgCount === 0x81 || this.cgCount === 0x82) {
+          const s = this.cgBlockSum();
+          return (this.cgCount === 0x81 ? s & 0x7f : (s >>> 7) & 0x7f);
+        }
+        return this.cgLane3 & 0xff;
+      }
       return this.cgCommand;
     }
     if (a >= 0x74000000 && a < 0x74080000) return 0;

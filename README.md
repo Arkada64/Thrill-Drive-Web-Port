@@ -209,24 +209,40 @@ host's own byte and the low bits counting exchanges.
 `LCNTR = 0x80` ends the entry at `0x20095`. `engine/bus.js` implements that sequence, the one the
 caller at `0x8000642C` asks for as it walks `arg1` up, and the engine's trace reproduces it exactly.
 
-**What the two post-loop calls return is not settled by the program.** `0x8000646C` and `0x800064A0`
-pass `arg1 = arg2 = 0`, after the link test has used up the loop's 0x80 iterations, and the answer
-depends on whether the DSP re-enters the routine: if it does not, both calls read the byte the loop
-last stored (`0xFF` - index `0x7F` with parity 1); if it does, both are index-0 reads, i.e. `0x00` or
-`0x80`. Both are consistent with `probe197`'s resting `0x00`/`0x80`, and the seam cannot be observed:
-`probe200`'s taps on the SHARC's own mailbox address fire **not once** in frames 486-500, so the
-traffic is invisible from that side as well. It stays unmeasured rather than assumed.
+**What the two post-loop calls return: the DSP's own checksum.** The loop is the last thing that entry
+does. When its `LCNTR = 0x80` is spent the program falls through to `0x20096`, which loads
+`I15 = 0x20000` and `LCNTR = 0x380, DO (0x200A1)` and sums 0x380 program words - six bytes each, via
+`PX = PM(I15, M9)`, `PX2` shifted down one byte at a time and the two bytes of `PX1` - into `R8`, which
+the entry cleared at `0x20086`. It then sends the sum's two halves to the host through the sender at
+`0x20046`: `R12 = FEXT R8 BY 0:7` (bits 0-6), then `R12 = FEXT R8 BY 7:7` (bits 7-13). The sender ORs
+its toggled `USTAT1` bit into the byte and waits for the host's echo, which is the bit 7 the host masks
+off. So `0x8000646C` and `0x800064A0` receive that checksum, and `0x800064AC` packs the two returns back
+as `(b2 & 0x7F) << 7 | (b1 & 0x7F)`: the DSP's bits 0-6 and 7-13 rejoin as one 14-bit value, to be
+compared with `r23 & 0x3FFF` at `0x800064B8`. The handshake's own compare at `0x80004624` cannot succeed
+on these two calls - `arg1 = 0` makes it demand a byte equal to the shadow - so `0x80004590` returns the
+byte with `0x10000000` OR'd in, and only the low 7 bits are used, which is why a mismatch flag does not
+stop the reads from carrying the sum.
 
-**Where the init now gets to, and what is left.** With that sequence the whole 0x80-exchange link test
-passes - the run reaches `0x80006464` (the loop exhausting its counter, which only happens when every
-call returned success), passes `0x80006494`, and stops at the 14-bit checksum compare at `0x800064B8`
-with `r3 = 0x80` (bytes of index 0 and 1 assembled as `(1 << 7) | 0`) against `r23 = 0x0002FCC9`, i.e.
-`r23 & 0x3FFF = 0x3CC9`. That compare is not a lane-3 question: `0x80006390`-`0x800063C8` sums 0x1500
-halfwords read back from the CG register block at `0x78000000` (after zeroing 0x8000 of them at
-`0x8000635C`) into `r23`, so the two sides only agree if the block reads back what was written. On the
-machine the region has just been zeroed, which points at a zero sum; the engine's model returns
-`0x0002FCC9`, so **the block's read-back is what has to be measured next**. `0x800022B4` is still **not**
-reached, and the DSP bytes were not tuned to make that comparison pass.
+**The two sides add the same bytes, and `probe204` measures it.** The host's `r23` is a sum of 0x1500
+halfwords of the block at `0x78000000` (`0x80006390`), and the block holds one program byte per halfword -
+`probe202` shows it zero through frames 487-532 and filled at frame 533, after `0x80002A44` re-downloads
+the program. `probe204` then reads the SHARC's own `R8` at frame 525 and after: **`0x0002FCC9`**, the same
+value the host's loop produces, with `I15` walking `0x20282` -> `0x2028C` in the checksum window. So the
+DSP's checksum and the host's block sum agree, and for `r23 = 0x2FCC9` the two bytes are `0x49` and
+`0x79` (`0x3CC9` assembled). `engine/bus.js` computes them from its own block (`cgBlockSum`, a real sum of
+the 0x1500 halfwords the host adds) instead of holding constants, and reads `0x49` then `0x79` at exactly
+the exchange counts the guest asks at. The `probe199` dump sums to `0x2FD49`, `0x80` higher, only because
+it was taken at frame 490 - before that re-download - and its word at `0x20319` carries the `0x80` the
+interrupt handler at `0x200AC` stores there.
+
+**Where the init now stops.** The four bytes are right but the run no longer reaches the compare: the
+second post-loop call at `0x800064A0` leaves `0x80004590` through its six-wait limit (`0x80004644`), so
+`0x800064A4`'s `bge` takes the error branch at `0x8000647C` with `r30 = 0x10000049` (the first call's
+return, checksum byte plus the mismatch flag), and `0x800064AC`/`0x800064B8` are not reached. That limit
+is the wait at `0x800045D0`-`0x800045E0`: it spins until the timebase has advanced `0xC80` ticks, which in
+the engine is ~3200 steps, and `r26` counts completed waits. Why the second call completes six of them
+where the first completes one is not established, and it has not been forced. `0x800022B4` is therefore
+still **not** reached, and nothing was tuned to make the comparison pass.
 
 That target is measured, not assumed: `probe173` follows the machine's own `PC` and finds it reaching
 `0x800022B4` and staying there in the main loop (`PC` alternating `0x800022B4` and `0x8008A720`, the
