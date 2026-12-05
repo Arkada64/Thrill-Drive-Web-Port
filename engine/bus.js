@@ -171,17 +171,20 @@ export class Bus {
     //           with the host shadow at 0x80250330 (probe193: f488 shadow 0x80/lane 0x82, f492
     //           0x00/0x00, f494 0x80/0x80, f514 0x80/0x00).
     //
-    // The DSP side stays UNMODELLED. probe195 taps lane 0, lane 3 and the shadow separately for the
-    // whole 2D init (frames 480-600): zero writes to all three, with the same kind of tap that caught
-    // the boot's 7 lane-0 writes in probe191/192, so the host runs none of the stores an ack could be
-    // inferred from - neither the loader's `sth` at 0x800063D4/0x800063E8 nor the handshake's `stb` at
-    // 0x80004614. (The shadow is the blind spot in that: RAM taps do not fire on this board - probe193's
-    // read tap on the same byte missed while the value changed - so the shadow's own writes stay
-    // unobserved. The lane taps do fire, so the lane 0/lane 3 part is conclusive.) What drives lane 3
-    // is inside the CG board, and this bus only shows the host's own latched byte, which stays at the
-    // measured rest value 0x00 unless the guest writes it. An earlier version raised 0x80 on a 0x1100
-    // write to lane 0 and masked the latch with 0x80; both described stores the machine does not
-    // perform, so they are gone.
+    // The DSP side stays UNMODELLED, and that rests on the whole run, not a window. probe195 taps lane
+    // 0, lane 3 and the shadow separately across the 2D init; probe196 keeps the lane taps to frame
+    // 3000, well past the main loop at frame 597, and counts every hit per lane and per PC. Over all
+    // 3000 frames the register takes **7 writes in total, all to lane 0** (`80006970`, `8000699C`,
+    // `80006794`, `80054230`, plus the watchdog routine's PCs), all at frames 213-215, and **none** to
+    // lane 1, lane 2 or lane 3. So the loader's `sth` at 0x800063D4/0x800063E8 never run, the
+    // handshake's `stb` at 0x80004614 never runs, and lane 3 keeps changing anyway - 0x82/0xEC at the
+    // init, then 0x00->0x80->0x00 every ~2 frames from frame 591 (probe196 logs each step). The byte
+    // is the board's. (The shadow is the blind spot: RAM taps do not fire on this board - probe193's
+    // read tap on the same byte missed while its value changed - so its tap is a control, not
+    // evidence.) This bus therefore shows only the host's own latched byte, which stays at the measured
+    // rest value 0x00 unless the guest writes it. An earlier version raised 0x80 on a 0x1100 write to
+    // lane 0 and masked the latch with 0x80; both described stores the machine never performs, so they
+    // are gone.
     if (a >= 0x780c0000 && a < 0x780c0004) {
       const off = a & 3;
       if (off === 1) return 0x80;
