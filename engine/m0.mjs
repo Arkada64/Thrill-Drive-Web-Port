@@ -13,8 +13,14 @@
  *
  *   --chain           entry 0x80002214, the return address `probe25` read off the stack: the
  *                     instruction after `bl 0x800A6F58`. This runs the fifteen init calls that
- *                     follow the wait and ends at 0x800022B0 / 0x800022B4. Port 2 reads 0xF7
- *                     (bit 3 low), which is the stub §6 says a port must provide.
+ *                     follow the wait and ends at 0x800022B0 / 0x800022B4. Port 2 reads 0xEF:
+ *                     `probe162` shows the poll's rotate and mask put byte bit **4** on CR7.SO, so
+ *                     0xF7 ("bit 3 low", what §6 of the notes says) cannot release it.
+ *
+ * Diagnostics: M0_MAX (step budget), M0_RING (record the last 24 instructions), M0_WATCH=<n>
+ * (log writes to GPR n), M0_PROFILE (hot PCs), M0_FILL (log calls into the memory-test fillers),
+ * M0_SEND (log calls into the console flush at 0x80053E08), M0_STOP=<pc> / M0_STOP_N=<n> (stop on
+ * the n-th execute of a PC and dump every GPR), M0_RAMDIFF (how RAM differs from the loaded image).
  *
  * r2 = 0x80247AA4 is the value the image itself holds at 0x8000001C; r31 = 0x8007A120 is the boot
  * flag the init computes at 0x800021E4 (`li 0x00080000` / `addic -0x5EE0`).
@@ -63,7 +69,8 @@ function loadNvram() {
   return null;
 }
 
-const bus = new Bus({ ram: readFileSync(RAM), nvram: loadNvram(), ready: cfg.ready });
+const ramImage = readFileSync(RAM);
+const bus = new Bus({ ram: ramImage, nvram: loadNvram(), ready: cfg.ready });
 const cpu = new PPC403(bus);
 
 cpu.pc = cfg.entry;
@@ -101,6 +108,18 @@ let hitTarget = false;
 let error = null;
 const watchReg = process.env.M0_WATCH ? Number(process.env.M0_WATCH) : null;
 let watchLeft = 40;
+let fillLogged = 0;
+// M0_STOP=<addr>: stop the run at a PC and dump every GPR, to read state inside a loop the run
+// has not left yet.
+const stopPc = process.env.M0_STOP ? Number(process.env.M0_STOP) : null;
+const stopAfter = process.env.M0_STOP_N ? Number(process.env.M0_STOP_N) : 1;
+let stopHits = 0;
+let hitStop = false;
+const ringOn = !!process.env.M0_RING;
+const sendOn = !!process.env.M0_SEND;
+let sendLogged = 0;
+const profileOn = !!process.env.M0_PROFILE;
+const fillOn = !!process.env.M0_FILL;
 const RING = 24;
 const ringPc = new Int32Array(RING), ringW = new Int32Array(RING), ringLr = new Int32Array(RING);
 let ringN = 0;
@@ -115,8 +134,26 @@ try {
       if (n <= 3) console.log(`[m0] step ${cpu.steps} pc=0x${pc.toString(16)}  ${watched.get(pc)}`);
       if (pc === cfg.target) { hitTarget = true; break; }
     }
-    if (process.env.M0_PROFILE) profile.set(pc, (profile.get(pc) || 0) + 1);
+    if (stopPc !== null && pc === stopPc && ++stopHits >= stopAfter) { hitStop = true; break; }
+    if (sendOn) {
+      // Who calls the pattern filler, and with what count: r3 = target, r4 = count, r5 = state ptr,
+      // r6..r8 = mode flags. Logged at the entry so the caller (lr) and its operand are both visible.
+      // 0x80053E08 is the console's "send this many bytes" routine: r3 points at a word holding the
+      // count. Logged because the chain spends a very long time inside it.
+      if (pc === 0x80053e08 && sendLogged < 40) {
+        sendLogged += 1;
+        console.log(`[m0] send 0x80053e08 from lr=0x${(cpu.lr >>> 0).toString(16)} r3=0x${cpu.r(3).toString(16)} count=[r3]=0x${bus.read32(cpu.r(3)).toString(16)} r4=0x${cpu.r(4).toString(16)}`);
+      }
+      if (fillOn && fillLogged < 40 && (pc === 0x80004b80 || pc === 0x80004ad0 || pc === 0x8000494c || pc === 0x80004c1c || pc === 0x8000484c)) {
+        fillLogged += 1;
+        console.log(`[m0] fill 0x${pc.toString(16)} from lr=0x${(cpu.lr >>> 0).toString(16)} r3=0x${cpu.r(3).toString(16)} r4=0x${cpu.r(4).toString(16)} r5=0x${cpu.r(5).toString(16)} r6=0x${cpu.r(6).toString(16)} r7=0x${cpu.r(7).toString(16)} r8=0x${cpu.r(8).toString(16)}`);
+      }
+    }
+    if (profileOn) profile.set(pc, (profile.get(pc) || 0) + 1);
     if ((i & 0xfffff) === 0 && i) console.log(`[m0] ... ${i} steps, pc=0x${pc.toString(16)}`);
+    // The ring buffer is only needed to explain a failure, and reading the instruction word for
+    // every step is a large share of the run time, so M0_RING=1 turns it on.
+    if (!ringOn) { cpu.step(); continue; }
     // M0_WATCH=<n>: print every write to GPR n, with the instruction that made it.
     const watched0 = watchReg === null ? 0 : cpu.r(watchReg);
     const slot = ringN % RING;
@@ -140,6 +177,13 @@ console.log(`[m0] steps ${cpu.steps} in ${secs.toFixed(1)}s (${(cpu.steps / secs
 console.log(`[m0] pc=0x${(cpu.pc >>> 0).toString(16)}  lr=0x${(cpu.lr >>> 0).toString(16)}  r1=0x${cpu.r(1).toString(16)}  ctr=0x${(cpu.ctr >>> 0).toString(16)}`);
 console.log(`[m0] r3=0x${cpu.r(3).toString(16)} r6=0x${cpu.r(6).toString(16)} r7=0x${cpu.r(7).toString(16)} r8=0x${cpu.r(8).toString(16)} r9=0x${cpu.r(9).toString(16)} r12=0x${cpu.r(12).toString(16)}`);
 console.log(`[m0] r28=0x${cpu.r(28).toString(16)} r29=0x${cpu.r(29).toString(16)} r30=0x${cpu.r(30).toString(16)} cr=0x${(cpu.cr >>> 0).toString(16)} tb=${cpu.tb}`);
+if (hitStop) {
+  let line = '';
+  for (let i = 0; i < 32; i++) {
+    line += `r${i}=0x${cpu.r(i).toString(16)} `;
+    if (i % 4 === 3) { console.log(`[m0] ${line.trim()}`); line = ''; }
+  }
+}
 console.log(`[m0] watched hits: ${[...hits.entries()].map(([a, n]) => `0x${a.toString(16)}x${n}`).join(' ') || 'none'}`);
 console.log(`[m0] sysreg port reads ${bus.reads7d00}, watchdog kicks ${bus.watchdogWrites}, LEDs 0x${bus.led.toString(16)}, CG comm 0x${bus.comm.toString(16)}`);
 console.log(`[m0] unmapped reads: ${bus.top(bus.unmappedReads) || 'none'}`);
@@ -156,6 +200,17 @@ if (profile.size) {
   const top = [...profile.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
   console.log('[m0] hottest PCs: ' + top.map(([a, n]) => `0x${(a >>> 0).toString(16)}x${n}`).join(' '));
   console.log(`[m0] distinct PCs visited: ${profile.size}`);
+}
+// M0_RAMDIFF: how the run's RAM differs from the image it started from, so a divergence can be
+// traced to the memory some routine is reading rather than to the routine.
+if (process.env.M0_RAMDIFF) {
+  let runs = 0, first = [];
+  for (let i = 0; i < ramImage.length; i++) {
+    if (bus.ram[i] === ramImage[i]) continue;
+    runs += 1;
+    if (first.length < 8) first.push(`0x${(0x80000000 + i).toString(16)}: ${ramImage[i].toString(16)}->${bus.ram[i].toString(16)}`);
+  }
+  console.log(`[m0] ram differs in ${runs} bytes; first: ${first.join(' ')}`);
 }
 if (error) console.log(`[m0] STOPPED: ${error.message}`);
 console.log(hitTarget && !error ? `[m0] REACHED 0x${cfg.target.toString(16)}` : `[m0] did not reach 0x${cfg.target.toString(16)}`);

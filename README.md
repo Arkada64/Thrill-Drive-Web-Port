@@ -43,12 +43,29 @@ machine's, not constructed. `node engine/m0.mjs --ready` releases the poll at `0
 Those numbers agree with `probe25`'s stack read — `0x803FFFC0` minus the init's `0x40` frame minus the
 poll routine's `0x70` frame is `0x803FFF10`, the frame the machine had at the poll.
 
-Driven from that measured state the chain gets much further than before: it passes the CG wait loop
-at `0x80006970` at exactly its own limit (step 6,400,407 ≈ `0x61A800` ticks), runs the init's early
-calls, and lands in a counted loop at `0x80004BBC` that writes the CG comm register with
-pseudo-random values (the LCG at `0x8000232C`, multiplier `0x5D588B65`) and decrements a counter of
-about 2.1 billion. Whether that loop is a timeout or a CG-board queue handshake is the next thing to
-measure; the run stops there rather than reaching `0x800022B4`.
+Driven from that measured state the chain passes the CG delay loop at `0x80006970` (its `0x61A800`
+tick wait is the ROM's own constant) and runs the init's memory test.
+
+**The filler's count was a core bug, and it is fixed.** The run used to end inside the pattern filler
+at `0x80004B80` with a count of `0x80002624` — a code address. A log of every call into the filler
+named the caller: `0x80002674`, which passes `r29`, and `r29` is `0x8000` (`lis 0x10000` /
+`addic -0x8000` at `0x800025C0`). The register was being restored from the wrong place: `lmw` and
+`stmw` in `engine/ppc403.js` ignored their displacement, so `lmw r27,-0x14(r1)` read from `r1` and
+picked up `r29` from the caller's LR slot, which held `0x80002624`. With `EXTS(D)` applied, the same
+call arrives with `r4 = 0x8000` and the filler completes.
+
+With that fixed the chain runs the whole boot memory test — the fills over the tile, char and CG RAM,
+both XOR patterns (`r6 = 0` and `r6 = 0xFFFFFFFF`), each with the count its own call site loads — then
+the console print, and reaches the console flush at `0x80053E08`.
+
+**Not working yet: that flush.** It decodes a run-length stream at `0x8017F108` (word 0 = `0x4000`
+output characters) into char RAM, and the engine enters it exactly once and never leaves: `r22` counts
+down once per decoded character but several characters are emitted per record, so it steps over zero
+(`0x4000` -> `0x316A` -> `0xFFFFC8DA`) and the `cmpi r22,0` / `bne` pair never releases. `probe165`
+measures that MAME enters the same routine with the same operands (`lr=800539D8 r3=8017F108
+count=00004000`), so the machine does terminate it and the engine's decode still differs somewhere in
+`0x80053EF4`-`0x80053F70`. The source bytes are unchanged in RAM (`M0_RAMDIFF`), so the difference is
+in the decode rather than in the data. `0x800022B4` is therefore still not reached.
 
 **A correction the engine produced.** `boot-handshake.md` §2 says the 2D-ready poll tests bit 3 of
 `0x7D000002`. The instruction's own rotate and mask put **bit 4** on `CR7.SO`, and `probe162`
