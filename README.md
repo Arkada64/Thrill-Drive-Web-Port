@@ -264,9 +264,13 @@ Past the compare the run is out of the mailbox and into the rest of the CG bring
 `0x800059C4` runs `0x80002A44` - the program re-download `probe202` sees fill the block at frame 533 -
 and then `0x80003E34`, the board's parameter self-test. That test writes a 32-bit address and value into
 the block at `0x78000000` and reads the answer back through `0x8000614C`/`0x800061EC`, which hand a
-command to lane 3 (`0x0F` to write, `0x0E` to read) and then wait on `0x8000466C`; it requires the read of
-address `0x03500000` to return `0x1121A`, of `0x03500002` a value whose high half is `0x400`, and then
-round-trips a rotating pattern over `0x03500000`-`0x035000FF`. The mailbox side of that is now modelled:
+command to lane 3 (`0x0F` to write, `0x0E` to read) and then wait on `0x8000466C`. Disassembled, its
+checks are: write `0` to `0x03500000` (`0x80003F34`), read `0x03500000` and require `0x0001121A`
+(`0x80003F60`-`0x80003F6C`), read `0x03500002` and require `0x0400` after `rlwinm r0,r0,16`
+(`0x80003F94`-`0x80003F9C`), write `0xFFFFFFFF` to `0x03500004` and require `(read & 0xFFFFFFF0) ==
+`0xFF000000` (`0x80003FA4`-`0x80003FEC`), then a loop writing `r28 << 24` to `0x03500004` and `r28` to
+`0x0350000F` (`0x8000403C`), checking every read-back, with error codes 1-5. The mailbox side of that is
+now modelled:
 `0x8000466C` needs `byte & 0x7F == 0` after the matching bit 7, so once the loop has left `0x20086` and
 sent its checksum, `engine/bus.js` returns the idle status byte `probe197` measured (`0x00`/`0x80`) instead
 of continuing the exchange index. What it cannot answer is the DSP's memory window itself - nothing in the
@@ -275,6 +279,17 @@ turns that into 5, and `0x8000A998` takes its fatal path: the LED blink at `0x80
 `0x8000A9AC` where the run now ends. `0x800022B4` is therefore still **not** reached, and what stands in
 the way is the parameter window, not the mailbox or the block sum. Nothing was tuned to make either the
 comparison or the test pass.
+
+What that window holds is measured (`probe205`-`probe210`). The addresses the test passes are the SHARC's
+own data space: `:dsp1.spaces["data"]` reads `0x03500000` = `0x0001121A` (words `0x121A`, `0x0001`) and
+`0x03500002` = `0x04000000`, whose high half is the `0x0400` the second check wants, and the `0x0F`
+writes land there too - frame 500 shows `0xE2000000` at `0x03500004` and `0xE2` at `0x0350000F`, frame 501
+`0xF8000000`/`0xF8`, and after the loop the window rests at `0`/`0xFF`. It is all zero until frame 489 and
+filled during frame 490, so these are values the board loads, not the test's own. They are readable at
+every frame boundary but not per access: taps count **zero** on the PPC block `0x78000000`-`0x7800000F`
+and zero again on the DSP's data space over the same window across 610 frames, like every other tap on
+this driver (`probe201`). The measurement is therefore a per-frame state read of the DSP's memory - enough
+to see the pattern advance about `0x16` per frame, not enough to catch one `0x0E`/`0x0F` exchange.
 
 That target is measured, not assumed: `probe173` follows the machine's own `PC` and finds it reaching
 `0x800022B4` and staying there in the main loop (`PC` alternating `0x800022B4` and `0x8008A720`, the
