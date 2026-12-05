@@ -17,6 +17,10 @@
  *                     `probe162` shows the poll's rotate and mask put byte bit **4** on CR7.SO, so
  *                     0xF7 ("bit 3 low", what §6 of the notes says) cannot release it.
  *
+ * The boot sums two prgrom windows before it prints anything (0x800A8C44): 0x7E000000 holds
+ * 713a04/713a05 interleaved and 0x7F000000 holds 713ab01, both byte-swapped per 16-bit half as
+ * probe166 measured. Missing images make that self-test fail and the boot halts at 0x800A9C70.
+ *
  * Diagnostics: M0_MAX (step budget), M0_RING (record the last 24 instructions), M0_WATCH=<n>
  * (log writes to GPR n), M0_PROFILE (hot PCs), M0_FILL (log calls into the memory-test fillers),
  * M0_SEND (log calls into the console flush at 0x80053E08), M0_STOP=<pc> / M0_STOP_N=<n> (stop on
@@ -69,9 +73,35 @@ function loadNvram() {
   return null;
 }
 
+/**
+ * The prgrom windows the boot's self-test sums, in the order probe166 measured from MAME: the
+ * board byte-swaps each 16-bit half of the dump, and 0x7E000000 interleaves 713a04/713a05 as
+ * 32-bit words. Without them both windows read zero and the boot takes its fatal path at 0x800A9C70.
+ */
+function loadPrgrom() {
+  const paths = ['thrilldgkk/713a04.16t', 'thrilldgkk/713a05.14t', 'thrilldgkk/713ab01.27p'];
+  try {
+    const [a, b, c] = paths.map((p) => readFileSync(p));
+    const low = new Uint8Array(0x400000);
+    for (let i = 0; i < 0x200000; i += 2) {
+      low[2 * i] = a[i + 1]; low[2 * i + 1] = a[i];
+      low[2 * i + 2] = b[i + 1]; low[2 * i + 3] = b[i];
+    }
+    const high = new Uint8Array(0x200000);
+    for (let i = 0; i < 0x200000; i += 2) { high[i] = c[i + 1]; high[i + 1] = c[i]; }
+    console.log('[m0] prgrom: 713a04+713a05 interleaved at 0x7E000000, 713ab01 at 0x7F000000');
+    return { low, high };
+  } catch {
+    console.log('[m0] prgrom: none (0x7E000000/0x7F000000 read zero; the ROM self-test cannot pass)');
+    return null;
+  }
+}
+
 const ramImage = readFileSync(RAM);
-const bus = new Bus({ ram: ramImage, nvram: loadNvram(), ready: cfg.ready });
+const bus = new Bus({ ram: ramImage, nvram: loadNvram(), ready: cfg.ready, prgrom: loadPrgrom() });
 const cpu = new PPC403(bus);
+// The ROM-board status nibble advances with the timebase (probe174), so the bus needs the clock.
+bus.timebase = () => cpu.tb;
 
 cpu.pc = cfg.entry;
 for (const [i, v] of Object.entries(cfg.regs || {})) cpu.setR(Number(i), v);

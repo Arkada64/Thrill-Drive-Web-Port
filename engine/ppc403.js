@@ -96,6 +96,15 @@ export class PPC403 {
     this.setCrField(n, x < y, x > y, x === y);
   }
 
+  /**
+   * Rc (the low bit of an X-form word): record the result in CR0 as a signed compare with zero.
+   * The formatter's character loop is `extsb. r3,r6` at 0x80053DC0 followed by `bne`, so a missing
+   * CR0 update leaves that branch reading a stale field and the banner never ends.
+   */
+  rc0(i, rc) {
+    if (rc) this.cmpField(0, this.r(i), 0, true);
+  }
+
   sprRead(n) {
     switch (n) {
       case SPR_LR: return this.lr;
@@ -187,34 +196,39 @@ export class PPC403 {
         this.cmpField(bf, this.r(ra), w & 0xffff, op === 11);
         return;
       }
+      // The five D-form logical ops put the *source* in bits 25-21 and the *destination* in bits
+      // 20-16 — the reverse of the arithmetic D-form, where bits 25-21 are rT. Decoding them like
+      // `addi` made `ori r17,r3,0xFF00` (0x80053EC0, the console flusher's shift register) write r3
+      // instead of r17, so r17 stayed 0, every record decoded as a back-reference and r22 never
+      // reached zero. Field order is the ISA's, confirmed against MAME's disassembly of that word.
       case 24: { // ori
-        const ra = (w >>> 21) & 31, rs = (w >>> 16) & 31;
+        const ra = (w >>> 16) & 31, rs = (w >>> 21) & 31;
         this.setR(ra, this.r(rs) | (w & 0xffff));
         return;
       }
       case 25: { // oris
-        const ra = (w >>> 21) & 31, rs = (w >>> 16) & 31;
+        const ra = (w >>> 16) & 31, rs = (w >>> 21) & 31;
         this.setR(ra, this.r(rs) | ((w & 0xffff) << 16));
         return;
       }
       case 26: { // xori
-        const ra = (w >>> 21) & 31, rs = (w >>> 16) & 31;
+        const ra = (w >>> 16) & 31, rs = (w >>> 21) & 31;
         this.setR(ra, this.r(rs) ^ (w & 0xffff));
         return;
       }
       case 27: { // xoris
-        const ra = (w >>> 21) & 31, rs = (w >>> 16) & 31;
+        const ra = (w >>> 16) & 31, rs = (w >>> 21) & 31;
         this.setR(ra, this.r(rs) ^ ((w & 0xffff) << 16));
         return;
       }
       case 28: { // andi.
-        const ra = (w >>> 21) & 31, rs = (w >>> 16) & 31;
+        const ra = (w >>> 16) & 31, rs = (w >>> 21) & 31;
         this.setR(ra, this.r(rs) & (w & 0xffff));
         this.cmpField(0, this.r(ra), 0, true);
         return;
       }
       case 29: { // andis.
-        const ra = (w >>> 21) & 31, rs = (w >>> 16) & 31;
+        const ra = (w >>> 16) & 31, rs = (w >>> 21) & 31;
         this.setR(ra, this.r(rs) & ((w & 0xffff) << 16));
         this.cmpField(0, this.r(ra), 0, true);
         return;
@@ -377,7 +391,9 @@ export class PPC403 {
         return;
       }
       case 33: case 129: case 193: case 225: case 257: case 289: case 417: case 449: {
-        const a = this.crBit((w >>> 21) & 31), b = this.crBit((w >>> 16) & 31);
+        // CR-logical operands are bt (25-21), ba (20-16) and bb (15-11); the engine used to read bt
+        // as the first operand, which quietly turned `crand bt,ba,bb` into `crand bt,bt,bt`.
+        const a = this.crBit((w >>> 16) & 31), b = this.crBit((w >>> 11) & 31);
         let v;
         switch (xo) {
           case 33: v = (a | b) ^ 1; break;   // crnor
@@ -403,39 +419,46 @@ export class PPC403 {
 
   op31(w, pc) {
     const xo = (w >>> 1) & 0x3ff;
+    // rt is bits 25-21 and ra is bits 20-16. Arithmetic X-forms read that as rD/rA, but the
+    // logic, shift and extend X-forms read it as rS/rA, so those cases use `rt` as a *source*.
     const rt = (w >>> 21) & 31, ra = (w >>> 16) & 31, rb = (w >>> 11) & 31;
     const a = this.r(ra), b = this.r(rb);
+    const rc = w & 1;
     switch (xo) {
       case 0: this.cmpField((w >>> 23) & 7, a, b, true); return;   // cmp
       case 32: this.cmpField((w >>> 23) & 7, a, b, false); return; // cmpl
-      case 266: this.setR(rt, (a + b) | 0); return;                // add  (addo variants use same XO)
-      case 40: this.setR(rt, (b - a) | 0); return;                 // subf
-      case 10: { const s = a + b; this.setR(rt, s | 0); this.ca = s > 0xffffffff ? 1 : 0; return; } // addc
+      case 266: { const v = (a + b) | 0; this.setR(rt, v); this.rc0(rt, rc); return; } // add
+      case 40: { const v = (b - a) | 0; this.setR(rt, v); this.rc0(rt, rc); return; }  // subf
+      case 10: { const s = a + b; this.setR(rt, s | 0); this.ca = s > 0xffffffff ? 1 : 0; this.rc0(rt, rc); return; } // addc
       case 8: { // subfc: ~a + b + 1
         const s = (~a >>> 0) + b + 1;
         this.setR(rt, s | 0);
         this.ca = s > 0xffffffff ? 1 : 0;
+        this.rc0(rt, rc);
         return;
       }
-      case 138: this.setR(rt, (a + b + this.ca) >>> 0 | 0); this.ca = (a + b + this.ca) > 0xffffffff ? 1 : 0; return; // adde
+      case 138: { const s = a + b + this.ca; this.setR(rt, s | 0); this.ca = s > 0xffffffff ? 1 : 0; this.rc0(rt, rc); return; } // adde
       case 136: { // subfe
         const s = (~a >>> 0) + b + this.ca;
         this.setR(rt, s | 0);
         this.ca = s > 0xffffffff ? 1 : 0;
+        this.rc0(rt, rc);
         return;
       }
-      case 104: this.setR(rt, (-a) | 0); return; // neg
+      case 104: { const v = (-a) | 0; this.setR(rt, v); this.rc0(rt, rc); return; } // neg
       case 75: { // mulhw (signed)
         const p = BigInt(a | 0) * BigInt(b | 0);
         this.setR(rt, Number(BigInt.asIntN(32, p >> 32n)));
+        this.rc0(rt, rc);
         return;
       }
       case 11: { // mulhwu (unsigned)
         const p = BigInt(a >>> 0) * BigInt(b >>> 0);
         this.setR(rt, Number(BigInt.asUintN(32, p >> 32n)));
+        this.rc0(rt, rc);
         return;
       }
-      case 235: this.setR(rt, Math.imul(a | 0, b | 0)); return; // mullw
+      case 235: { const v = Math.imul(a | 0, b | 0); this.setR(rt, v); this.rc0(rt, rc); return; } // mullw
       case 19: this.setR(rt, this.cr); return; // mfcr
       case 144: { // mtcrf
         const crm = (w >>> 12) & 0xff;
@@ -447,31 +470,37 @@ export class PPC403 {
         }
         return;
       }
-      case 28: this.setR(ra, a & b); return;   // and
-      case 60: this.setR(ra, a & ~b); return;  // andc
-      case 444: this.setR(ra, a | b); return;  // or
-      case 412: this.setR(ra, a | ~b); return; // orc
-      case 316: this.setR(ra, a ^ b); return;  // xor
-      case 124: this.setR(ra, ~(a | b)); return;  // nor
-      case 476: this.setR(ra, ~(a & b)); return;  // nand
-      case 284: this.setR(ra, ~(a ^ b)); return;  // eqv
-      case 24: this.setR(ra, (b & 0x3f) > 31 ? 0 : (a << b) >>> 0); return; // slw
-      case 536: this.setR(ra, (b & 0x3f) > 31 ? 0 : (a >>> b) >>> 0); return; // srw
+      // X-form logic, shifts and extends put the *first source* in bits 25-21 (where the
+      // arithmetic X-forms put rD) and the destination in bits 20-16 — the same split that bites
+      // the D-form logicals above. Reading the source out of rA made `extsb. r3,r6` extend r3
+      // instead of r6, which is the formatter's character loop at 0x80053DC0.
+      case 28: { const v = this.r(rt) & b; this.setR(ra, v); this.rc0(ra, rc); return; }   // and
+      case 60: { const v = this.r(rt) & ~b; this.setR(ra, v); this.rc0(ra, rc); return; }  // andc
+      case 444: { const v = this.r(rt) | b; this.setR(ra, v); this.rc0(ra, rc); return; }  // or
+      case 412: { const v = this.r(rt) | ~b; this.setR(ra, v); this.rc0(ra, rc); return; } // orc
+      case 316: { const v = this.r(rt) ^ b; this.setR(ra, v); this.rc0(ra, rc); return; }  // xor
+      case 124: { const v = ~(this.r(rt) | b); this.setR(ra, v); this.rc0(ra, rc); return; }  // nor
+      case 476: { const v = ~(this.r(rt) & b); this.setR(ra, v); this.rc0(ra, rc); return; }  // nand
+      case 284: { const v = ~(this.r(rt) ^ b); this.setR(ra, v); this.rc0(ra, rc); return; }  // eqv
+      case 24: { const v = (b & 0x3f) > 31 ? 0 : (this.r(rt) << b) >>> 0; this.setR(ra, v); this.rc0(ra, rc); return; } // slw
+      case 536: { const v = (b & 0x3f) > 31 ? 0 : (this.r(rt) >>> b) >>> 0; this.setR(ra, v); this.rc0(ra, rc); return; } // srw
       case 792: { // sraw
-        const n = b & 0x3f;
-        if (n > 31) { this.setR(ra, a >> 31); this.ca = (a | 0) < 0 ? 1 : 0; }
-        else { this.setR(ra, (a | 0) >> n); this.ca = n ? (((a >>> (n - 1)) & 1) ? 1 : 0) : 0; }
+        const n = b & 0x3f, s = this.r(rt);
+        if (n > 31) { this.setR(ra, s >> 31); this.ca = (s | 0) < 0 ? 1 : 0; }
+        else { this.setR(ra, (s | 0) >> n); this.ca = n ? (((s >>> (n - 1)) & 1) ? 1 : 0) : 0; }
+        this.rc0(ra, rc);
         return;
       }
       case 824: { // srawi
-        const n = rb;
-        this.setR(ra, (a | 0) >> n);
-        this.ca = n ? ((a >>> (n - 1)) & 1) : 0;
+        const n = rb, s = this.r(rt);
+        this.setR(ra, (s | 0) >> n);
+        this.ca = n ? ((s >>> (n - 1)) & 1) : 0;
+        this.rc0(ra, rc);
         return;
       }
-      case 26: this.setR(ra, Math.clz32(a)); return; // cntlzw
-      case 922: this.setR(ra, sext(a & 0xffff, 16)); return; // extsh
-      case 954: this.setR(ra, sext(a & 0xff, 8)); return;    // extsb
+      case 26: { const v = Math.clz32(this.r(rt)); this.setR(ra, v); this.rc0(ra, rc); return; } // cntlzw
+      case 922: { const v = sext(this.r(rt) & 0xffff, 16); this.setR(ra, v); this.rc0(ra, rc); return; } // extsh
+      case 954: { const v = sext(this.r(rt) & 0xff, 8); this.setR(ra, v); this.rc0(ra, rc); return; }    // extsb
       case 339: this.setR(rt, this.sprRead(sprOf(w))); return; // mfspr
       case 467: this.sprWrite(sprOf(w), this.r(rt)); return;     // mtspr
       case 371: this.setR(rt, this.tb >>> 0); return; // mftb
@@ -522,6 +551,7 @@ export class PPC403 {
       case 459: { // divwu
         if (b === 0) { this.setR(rt, 0); return; }
         this.setR(rt, Math.floor((a >>> 0) / (b >>> 0)) >>> 0);
+        this.rc0(rt, rc);
         return;
       }
       case 491: { // divw
@@ -529,12 +559,13 @@ export class PPC403 {
         if (d === 0) { this.setR(rt, 0); return; }
         if ((a | 0) === -0x80000000 && d === -1) { this.setR(rt, -0x80000000); return; }
         this.setR(rt, (((a | 0) / d) | 0));
+        this.rc0(rt, rc);
         return;
       }
-      case 200: { const s = (~a >>> 0) + this.ca; this.setR(rt, s | 0); this.ca = s > 0xffffffff ? 1 : 0; return; } // subfze
-      case 202: { const s = a + this.ca; this.setR(rt, s | 0); this.ca = s > 0xffffffff ? 1 : 0; return; }             // addze
-      case 232: { const s = (~a >>> 0) - 1 + this.ca; this.setR(rt, s | 0); this.ca = s > 0xffffffff ? 1 : 0; return; } // subfme
-      case 234: { const s = a - 1 + this.ca; this.setR(rt, s | 0); this.ca = s > 0xffffffff ? 1 : 0; return; }          // addme
+      case 200: { const s = (~a >>> 0) + this.ca; this.setR(rt, s | 0); this.ca = s > 0xffffffff ? 1 : 0; this.rc0(rt, rc); return; } // subfze
+      case 202: { const s = a + this.ca; this.setR(rt, s | 0); this.ca = s > 0xffffffff ? 1 : 0; this.rc0(rt, rc); return; }             // addze
+      case 232: { const s = (~a >>> 0) - 1 + this.ca; this.setR(rt, s | 0); this.ca = s > 0xffffffff ? 1 : 0; this.rc0(rt, rc); return; } // subfme
+      case 234: { const s = a - 1 + this.ca; this.setR(rt, s | 0); this.ca = s > 0xffffffff ? 1 : 0; this.rc0(rt, rc); return; }          // addme
       case 512: { // mcrxr: field <- XER[SO,OV,0,0], then OV and CA clear
         const f = (w >>> 23) & 7;
         const v = ((this.so() << 3) | (this.ov << 2)) >>> 0;

@@ -58,14 +58,46 @@ With that fixed the chain runs the whole boot memory test — the fills over the
 both XOR patterns (`r6 = 0` and `r6 = 0xFFFFFFFF`), each with the count its own call site loads — then
 the console print, and reaches the console flush at `0x80053E08`.
 
-**Not working yet: that flush.** It decodes a run-length stream at `0x8017F108` (word 0 = `0x4000`
-output characters) into char RAM, and the engine enters it exactly once and never leaves: `r22` counts
-down once per decoded character but several characters are emitted per record, so it steps over zero
-(`0x4000` -> `0x316A` -> `0xFFFFC8DA`) and the `cmpi r22,0` / `bne` pair never releases. `probe165`
-measures that MAME enters the same routine with the same operands (`lr=800539D8 r3=8017F108
-count=00004000`), so the machine does terminate it and the engine's decode still differs somewhere in
-`0x80053EF4`-`0x80053F70`. The source bytes are unchanged in RAM (`M0_RAMDIFF`), so the difference is
-in the decode rather than in the data. `0x800022B4` is therefore still not reached.
+**The flush's count was a core decode bug, and it is fixed.** The engine used to overshoot `r22`
+because every record decoded as a back-reference: `ori r17,r3,0xFF00` at `0x80053EC0` loads a constant
+into the shift register, and the D-form logicals (`ori`, `oris`, `xori`, `xoris`, `andi.`, `andis.`,
+opcodes 24-29) had their two register fields swapped, so the *destination* (`r3`) was written and
+`r17` kept its old value. With `r17` stuck at zero every byte pair took the "bit 8 clear" refill
+branch, no record ever advanced the stream, and the loop decoded back-references until `r22` stepped
+over zero. A static replay of the decoder's own instruction sequence over the dumped stream
+(`0x8017F108`, word 0 = `0x4000`) consumes exactly `0x4000` characters in 2071 records over 4141
+bytes and lands `r22` on zero, and with the fields in the right order the engine's trace at
+`0x80053E7C` matches that replay line for line. The stream never overshot; the core did.
+
+Two more core bugs blocked what came next. The X-form logic, shift and extend ops
+(`and`, `andc`, `or`, `orc`, `xor`, `nor`, `nand`, `eqv`, `slw`, `srw`, `sraw`, `srawi`, `cntlzw`,
+`extsh`, `extsb`) read their first source from `rA` instead of `rS` and ignored `Rc`, so
+`extsb. r3,r6` at `0x80053DC0` never loaded `r6` and never set CR0, and the console formatter looped
+writing 585,120 characters. The CR-logical ops also read `bt` as an operand. With those fixed the
+console print completes and draws the banner
+` ????? NWK-LC SYSTEM Ver.???. .. 0000  KONAMI ALL RIGHTS RESERVED.<CPU-Board>.`
+
+**Where the run stops now.** Past the flush the chain runs the ROM checksums: `probe166` shows
+`0x7F000000` holding `713ab01.27p` and `0x7E000000` holding `713a04.16t` and `713a05.14t`
+interleaved as 32-bit words, each 16-bit half byte-swapped, and with both modelled all three sums
+match the ROM's own expected constants (`0x34B0`, `0xD030`, `0x8CE5`). Then comes the ROM-board check
+at `0x800A8A38`. `probe174` measures its status port: byte 1 is the board id `0xFF`, byte 0 is a
+free-running nibble that advances once per ~100,831 timebase ticks, and that counter is what lets the
+1000-change loop at `0x800A8AF0` finish inside its `0x09896800`-tick budget (1000 changes is ~100.8 M
+of the 160.5 M ticks). With the port modelled the five socket flags (`0x20`-`0x28`) pass.
+
+The boot then stops at the LAN-board firmware dialogue at `0x800A8740`. It clocks a byte out of
+`0x7D010004` and waits for bit 1 of the low nibble at `0x7D040040`, and that port is a live LAN-board
+register — `probe176` reads `0x20`, `0x00` and `0x40` there at different frames while the rest of
+the window floats at `0xFF`. Its protocol has not been measured: a read tap never fires on these
+403-internal ports (probe170's control read of the ROM-board port misses its own tap) and the
+script's reads do not return what the CPU sees. So the routine gives up after 1000 polls, returns its
+timeout code, records error `0x30`, and the POST parks on the error screen (a `0x80054024` delay loop
+with a 48 M-tick argument), and `0x800022B4` is still not reached.
+
+That gap is the missing board, not the boot code: `probe173` follows the machine's own `PC` and finds
+it reaching `0x800022B4` and staying there in the main loop (`PC` alternating `0x800022B4` and
+`0x8008A720`, the `bl 0x8008A71C` call at `0x800022B0`), with `LR` left at `0x800022B4`.
 
 **A correction the engine produced.** `boot-handshake.md` §2 says the 2D-ready poll tests bit 3 of
 `0x7D000002`. The instruction's own rotate and mask put **bit 4** on `CR7.SO`, and `probe162`

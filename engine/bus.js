@@ -5,6 +5,8 @@
  * guess about the hardware:
  *
  *   0x80000000  4 MB main RAM, the image from `dumps/ram.bin` (address = file offset + 0x80000000)
+ *   0x7E000000  4 MB prgrom: 713a04.16t and 713a05.14t interleaved as 32-bit words
+ *   0x7F000000  2 MB prgrom: 713ab01.27p
  *   0x7D000002  sysreg read, I/O port 2 — §6: bit 3 low means "2D ready"; the ROM polls it
  *   0x7D010000  sysreg write block — accepts and ignores (§6), except the Timekeeper below
  *   0x7D020000  M48T58Y Timekeeper NVRAM — §7: the boot verifies three block sums through it
@@ -20,13 +22,20 @@
 const RAM_BASE = 0x80000000;
 const RAM_SIZE = 0x400000;
 
+// Timebase ticks per step of the ROM board's status nibble (probe174: 100 831 measured).
+const ROMBOARD_TICK = 100831;
+
 export class Bus {
-  constructor({ ram, nvram, ready }) {
+  constructor({ ram, nvram, ready, prgrom }) {
     if (ram.length !== RAM_SIZE) throw new Error(`RAM image must be ${RAM_SIZE} bytes`);
     this.ram = new Uint8Array(ram);
     this.nvram = new Uint8Array(256 * 1024); // 0x7D020000-0x7D05FFFF window
     if (nvram) this.nvram.set(nvram.subarray(0, Math.min(nvram.length, this.nvram.length)), 0);
     this.ready = ready;
+    // prgrom images, already in the byte order the board presents (see read8). The boot's
+    // self-test sums both windows, so without them the machine reads zeros and halts.
+    this.prgromLow = prgrom ? prgrom.low : null;
+    this.prgromHigh = prgrom ? prgrom.high : null;
     this.shared = new Uint8Array(0x10000);
     this.comm = 0;
     this.unmappedReads = new Map();
@@ -34,6 +43,9 @@ export class Bus {
     this.reads7d00 = 0;
     this.led = 0;
     this.watchdogWrites = 0;
+    // The CPU's timebase, needed by the time-varying ports below. The runner points this at the
+    // core's counter once both exist; before that the clock reads zero.
+    this.timebase = () => 0;
   }
 
   note(map, addr) {
@@ -44,6 +56,13 @@ export class Bus {
   read8(a) {
     a >>>= 0;
     if (a >= RAM_BASE && a < RAM_BASE + RAM_SIZE) return this.ram[a - RAM_BASE];
+    // prgrom, measured by probe166: 0x7F000000 holds 713ab01.27p and 0x7E000000 holds 713a04.16t
+    // and 713a05.14t interleaved as 32-bit words, each 16-bit half byte-swapped relative to the
+    // file. The 403's 2 GB space wraps the top address bit — the self-test reads its expected
+    // constant with `lhz 0xFF1FFFDA`, i.e. 0x7F1FFFDA — so the masked address is what counts.
+    const p = a & 0x7fffffff;
+    if (this.prgromLow !== null && p >= 0x7e000000 && p < 0x7e400000) return this.prgromLow[p - 0x7e000000];
+    if (this.prgromHigh !== null && p >= 0x7f000000 && p < 0x7f200000) return this.prgromHigh[p - 0x7f000000];
     if (a >= 0x7d000000 && a < 0x7d010000) {
       // I/O port 2 at +2. Measured: MAME drives this byte at 0xFF for the whole run (probe162),
       // and the poll's `rlwinm r4,r4,28,0x0F` + `mtcrf 1,r4` puts the byte's **bit 4** into
@@ -56,6 +75,33 @@ export class Bus {
       this.reads7d00 += 1;
       return 0xf7;
     }
+    // ROM-board status port, measured by probes 167, 168, 173 and 174. Byte 1 is the board id 0xFF
+    // and is mirrored at +8; the board check at 0x800A8AE0 inverts it into r31, so 0xFF is the only
+    // value that lets the socket flags pass. Byte 0 is not a constant: probe 167/168 saw 0xFFFF in
+    // the first 400 frames, but probe 174 shows byte 0 becomes a free-running nibble that advances
+    // once per ~100 831 timebase ticks (5.16 per 60 Hz frame, ~327 Hz), mirrored at +8. Probe 173
+    // confirms the machine reads 0x08FF there late in the boot and reaches 0x800022B4.
+    //
+    // The handshake loop at 0x800A8AF0 leaves only through its 1000-change counter
+    // (`cmpi cr3,r26,1000` at 0x800A8B2C, then `bge cr3` at 0x800A8B54), so a static byte 0 spins
+    // until the 0x09896800-tick timeout and halts the boot with error 0x20. 1000 changes at the
+    // measured 100 831-tick rate is ~100.8 M ticks, inside that budget with the expected slack.
+    // Tested before the Timekeeper window, which would otherwise answer this address out of NVRAM.
+    if (a >= 0x7d030000 && a < 0x7d030010) {
+      const off = a & 0xf;
+      if (off === 1 || off === 9) return 0xff;
+      if (off === 0 || off === 8) return Math.floor(this.timebase() / ROMBOARD_TICK) & 0x0f;
+      return 0;
+    }
+    // LAN-board window, measured by probe176: 0x7D040000-0x7D0400FF reads 0xFF everywhere (an
+    // undriven bus) except the live register at 0x7D040040. The boot's LAN dialogue (0x800A8740)
+    // clocks a byte out of 0x7D010004 and then waits for bit 1 of the low nibble at 0x7D040040
+    // (`beq cr7` on the nibble it puts in CR7), so a window of zeroes loops 1000 times and returns
+    // the timeout code 1, which fails checks 0x30/0x31/0x32 and parks the POST on an error screen.
+    // The floating 0xFF supplies the ready bit; the register at 0x40 is not modelled beyond that.
+    if (a >= 0x7d040000 && a < 0x7d040100) return 0xff;
+    // 0x7D010000-0x7D0100FF, measured by probe176: every byte reads 0x00.
+    if (a >= 0x7d010000 && a < 0x7d010100) return 0;
     if (a >= 0x7d010000 && a < 0x7d060000) return this.nvram[a - 0x7d010000] | 0;
     if (a >= 0x78000000 && a < 0x78010000) return this.shared[a - 0x78000000];
     if (a >= 0x780c0000 && a < 0x780c0004) return this.comm;
