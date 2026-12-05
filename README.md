@@ -96,8 +96,8 @@ routine's `rlwinm r0,r0,28,0xF` plus `mtcrf 0x01` puts the byte's high nibble in
 tests its MSB. The boot's own table at `0x8023F330` lists the fifteen addresses it verifies
 (`0x7D050000`-`0x7D05001F`, offset 0 expected `0x00` at rest), which matches the idle reading
 `probe179` saw. With the block modelled as a register file carrying that transfer flag - set when the
-routine raises bit 6 of `0x7D010004`, cleared by the `0x80` pulse it writes to `0x7D040020` - both LAN
-routines return 0 and the engine uploads 58,980 bytes (2 x 29,490).
+routine raises bit 6 of `0x7D010004`, cleared by the `0x80` pulse it writes to `0x7D040020` - the LAN
+routines return 0; how many transfers they make is the fork's business, below.
 
 **The block echoes, and reading it clears the flag.** `probe182` read the port from inside its own
 write tap and the 29,490-byte transfer collapsed to **1,681** writes, so a read of `0x7D050000`
@@ -108,19 +108,46 @@ echo loop pass: the engine's former `0x800A857C` mismatches (every echoed addres
 gives the rest state the board itself leaves - `0xFF` at offset 3, `0x55 0x55` at 6/7, `0x06` at 9, a
 counter at 2 - and `probe183` reads those registers per access during the test.
 
-**Still short of the target.** `0x800A8484` now fails only on two entries it never writes: offset 6
-(code 4), which the check compares with `r29+3`, and offset 9 (code 6). `probe183` shows the machine's
-board holds `0x55` and `0x06` there throughout, i.e. the machine cannot be satisfying those two
-comparisons either - and that agrees with the write counts: `probe183` sees the machine make **29,492**
-writes in total (one 29,490-byte transfer plus the two `0x7D050004` stores of a single `0x800A8740`
-call), where the engine makes two full transfers plus ~70,000 self-test writes. So the machine runs one
-upload and never runs that loop, while the engine runs two uploads and the loop; the fork to chase is
-upstream of the block, not its semantics. `0x800022B4` is therefore still not reached, and the boot
-still ends at `0x800A9C70` with error `0x30` (checks `0x30`-`0x32`).
+**The fork's flag is the DSW, and the engine was on the wrong side of it.** `0x800A6B28`, called at
+`0x800021A4`, reads sysreg offset 4 - `hornet.cpp`'s `sysreg_r` dispatches 4 to the DSW - inverts bit 7
+through `subfic r0,r4,-1` / `rlwinm r4,r0,28,0xF` / `mtcrf 1,r4` / `blt cr7`, and stores the result at
+`[r2+4]+0x10` = `0x80250014`. `0x800A725C` turns that byte into the LAN self-test's argument (`cntlzw`
+/ `rlwinm r3,r3,27,0x07FFFFFF`), which is non-zero only when the byte is **0**. `probe187` measures
+the DSW as `0x3F` at every frame 1-900 and the flag as `0x00` from frame 88 onwards. With `0x3F` stored,
+`r28 = 0x400` and the fork at `0x800A9DC8` takes its short path: **one** upload (`[r2+0xD20]` at
+`0x800A9DD4`) and no register loop. The engine modelled every other byte of that sysreg window as
+`0xF7`, so bit 7 stored `1`, `r28` came out 0 and the run took the long path - two uploads and ~70,000
+register writes, the opposite of `probe183`'s measured 29,492. With offset 4 modelled as `0x3F` the
+engine uploads **29,490 bytes in a single transfer and never runs the loop**, matching the machine.
 
-That gap is the missing board, not the boot code: `probe173` follows the machine's own `PC` and finds
-it reaching `0x800022B4` and staying there in the main loop (`PC` alternating `0x800022B4` and
-`0x8008A720`, the `bl 0x8008A71C` call at `0x800022B0`), with `LR` left at `0x800022B4`.
+**The Timekeeper was one 64 KB window too low.** The boot's game-ID check copies 16 bytes from
+`0x7D020000` and sums seven 16-bit words against the complement at `+0xE` (`0x800465F0`,
+`0x800466F4`). `probe188` reads those bytes through the CPU space - `47 4B 37 31 33 00 00 00 19 98 4B
+2A 41 00 A8 C1`, the NVRAM image's own first 16 bytes - and `hornet.cpp` maps the chip exactly there
+(`map(0x7d020000, 0x7d021fff).rw("m48t58")`). The engine's window started at `0x7D010000`, so the copy
+read zeros, the sum failed and the boot took the fatal `b .` at `0x800A7020`.
+
+**Port 2 was never released, it is simply not waited on.** `probe189` reads `0x7D000002` through the
+CPU space once per frame for 800 frames and gets `0xFF` every time, the value probe162 measured on the
+ioport. The boot does not wait there: at `0x800A7098` it ORs the routine's argument (`r31 = 0x10`, from
+`0x8000220C`) with the same bit and jumps straight to `0x800A715C`. The engine's forced `0xEF` was worse
+than useless for the *second* wait at `0x800A71D8`, which wants that bit **high** (`rlwinm 28` /
+`mtcrf 1` puts byte bit 4 on CR7.SO), so the run sat in its 16 ms loop at `0x800A7218`. With the
+measured `0xFF` the init runs on: `0x80002214`, the measured return address, at step 173.6 M, then the
+2D init `0x8000225C` -> `0x80050A28`.
+
+**Where it stops now: the 2D init's CG assert.** `0x80050AE4` calls `0x8000A980`, an assert:
+`0x8000590C` -> `0x800062D0` clears and uploads `0x8000` halfwords into CG shared RAM, then
+`0x80004590` toggles bit 7 of the host shadow at `0x80250330` and compares it with the byte at
+`0x780C0003`. `probe191` shows what the machine has there: lane 1 reads a constant `0x80` (DSP status)
+and lane 3 moves through `0x82 0xEC 0x80 0x00` during frames 488-532 while the host writes only lane 2
+- the CG board's DSP is answering the handshake. The engine has no CG host model, so the comparison at
+`0x800064B8` fails and the run spins in the assert's `udelay` at `0x8000A9AC`. `0x800022B4` is
+therefore still not reached, and this time the gap is a device, not a path.
+
+That target is measured, not assumed: `probe173` follows the machine's own `PC` and finds it reaching
+`0x800022B4` and staying there in the main loop (`PC` alternating `0x800022B4` and `0x8008A720`, the
+`bl 0x8008A71C` call at `0x800022B0`), with `LR` left at `0x800022B4`.
 
 **A correction the engine produced.** `boot-handshake.md` §2 says the 2D-ready poll tests bit 3 of
 `0x7D000002`. The instruction's own rotate and mask put **bit 4** on `CR7.SO`, and `probe162`

@@ -9,7 +9,8 @@
  *   0x7F000000  2 MB prgrom: 713ab01.27p
  *   0x7D000002  sysreg read, I/O port 2 — §6: bit 3 low means "2D ready"; the ROM polls it
  *   0x7D010000  sysreg write block — accepts and ignores (§6), except the Timekeeper below
- *   0x7D020000  M48T58Y Timekeeper NVRAM — §7: the boot verifies three block sums through it
+ *   0x7D020000  M48T58Y Timekeeper NVRAM, 8 KB — §7: the boot verifies three block sums through it
+ *               (probe188 reads the chip's first 16 bytes at this address)
  *   0x74000000  K037122 2D register window — accepted and dropped until the 2D layer is rendered
  *   0x78000000  CG shared RAM, 64 KB — §5: untouched during boot, written by the display list
  *   0x780C0000  CG comm byte — §5: written seven times at boot, never read
@@ -29,7 +30,7 @@ export class Bus {
   constructor({ ram, nvram, ready, prgrom }) {
     if (ram.length !== RAM_SIZE) throw new Error(`RAM image must be ${RAM_SIZE} bytes`);
     this.ram = new Uint8Array(ram);
-    this.nvram = new Uint8Array(256 * 1024); // 0x7D020000-0x7D05FFFF window
+    this.nvram = new Uint8Array(0x2000); // M48T58Y: 8 KB at 0x7D020000-0x7D021FFF
     if (nvram) this.nvram.set(nvram.subarray(0, Math.min(nvram.length, this.nvram.length)), 0);
     this.ready = ready;
     // prgrom images, already in the byte order the board presents (see read8). The boot's
@@ -83,6 +84,16 @@ export class Bus {
         this.reads7d00 += 1;
         return this.ready ? 0xef : 0xff;
       }
+      // Offset 4 is the DSW: `hornet.cpp`'s sysreg_r dispatches 0 -> IN0, 1 -> IN1, 2 -> IN2,
+      // 3 -> status, 4 -> DSW, and probe33 read it once during boot as 0x3F (probe187 re-samples
+      // it across the boot and reads the flag it produces). The init's 0x800A6B28 inverts bit 7 of
+      // the byte into 0x80250014, so 0x3F stores 0 there, which is the value the LAN self-test is
+      // forked on at 0x800A9DC8. A 0xF7 fallback here set that bit and sent the engine down the
+      // full register-test path the machine never takes.
+      if ((a & 0xffff) === 4) {
+        this.reads7d00 += 1;
+        return 0x3f;
+      }
       this.reads7d00 += 1;
       return 0xf7;
     }
@@ -135,7 +146,13 @@ export class Bus {
       this.lanArmed[off] = 0;
       return v;
     }
-    if (a >= 0x7d010000 && a < 0x7d060000) return this.nvram[a - 0x7d010000] | 0;
+    // The sysreg write block is write-only (its reads measure 0, probe176); the Timekeeper is the
+    // separate 8 KB window at 0x7D020000, `map(0x7d020000, 0x7d021fff).rw("m48t58")` in hornet.cpp,
+    // and probe188 reads the chip's first 16 bytes there - the same 47 4B 37 31 ... A8 C1 block the
+    // boot checksums at 0x800A6FE8. Base 0x7D010000 put the image one 64 KB window too low, so the
+    // boot saw zeros and the game-ID check took its fatal branch at 0x800A7020.
+    if (a >= 0x7d010000 && a < 0x7d020000) return 0;
+    if (a >= 0x7d020000 && a < 0x7d022000) return this.nvram[a - 0x7d020000] | 0;
     if (a >= 0x78000000 && a < 0x78010000) return this.shared[a - 0x78000000];
     if (a >= 0x780c0000 && a < 0x780c0004) return this.comm;
     if (a >= 0x74000000 && a < 0x74080000) return 0;
@@ -194,8 +211,8 @@ export class Bus {
       if (v & 0x40) this.lanBusy = 0x80;
       return;
     }
-    if (a >= 0x7d010000 && a < 0x7d060000) { this.nvram[a - 0x7d010000] = v; return; }
-    if (a >= 0x7d000000 && a < 0x7d010000) {
+    if (a >= 0x7d020000 && a < 0x7d022000) { this.nvram[a - 0x7d020000] = v; return; }
+    if (a >= 0x7d000000 && a < 0x7d020000) {
       const off = a & 0xffff;
       if (off <= 1) this.led = v;
       if (off === 6) this.watchdogWrites += 1;

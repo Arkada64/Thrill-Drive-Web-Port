@@ -8,8 +8,14 @@
  *   (default) stall   entry 0x800A7130, the poll loop itself. r29 = 0x7D002F80 was recovered from
  *                     the saved registers in `udelay`'s frame (`probe18`), and r1 = 0x803FFF10 is
  *                     the frame `probe25` measured the poll routine running in. sysreg port 2 reads
- *                     0xFF, so bit 3 is set and the loop falls into `udelay`, whose second-iteration
- *                     branch at 0x8000AA10 is where `probe18` saw the machine sitting.
+ *                     0xFF, so the loop falls into `udelay`, whose second-iteration branch at
+ *                     0x8000AA10 is where `probe18` saw the machine sitting.
+ *
+ *                     The boot does not go through this loop: at 0x800A7098 it ORs the routine's
+ *                     argument (r31 = 0x10, from 0x8000220C) with the same bit and branches
+ *                     straight to 0x800A715C, so the measured 0xFF is never a wait there. The
+ *                     later wait at 0x800A71D8 wants that bit **high**, which is why port 2 is the
+ *                     measured 0xFF and not a forced 0xEF.
  *
  *   --chain           entry 0x80002214, the return address `probe25` read off the stack: the
  *                     instruction after `bl 0x800A6F58`. This runs the fifteen init calls that
@@ -50,12 +56,12 @@ const cfg = {
   // Those values agree with probe25's stack read: r1 0x803FFFC0 - the init's 0x40 frame - the poll
   // routine's 0x70 frame = 0x803FFF10, the frame the machine had at the poll.
   init: {
-    entry: 0x80002184, target: 0x800022b4, ready: true, lr: 0x80000820, cr: 0x48000f21,
+    entry: 0x80002184, target: 0x800022b4, ready: false, lr: 0x80000820, cr: 0x48000f21,
     regs: { 1: 0x803fffc0, 2: 0x80247aa4, 6: 0x80000004, 7: 0x00000040 },
   },
   // The chain alone, entered at the measured return address; the init's frame is not built, which
   // is why frames above this point read as empty.
-  chain: { entry: 0x80002214, target: 0x800022b4, r1: 0x803fff28, lr: 0xdeadbeef, ready: true },
+  chain: { entry: 0x80002214, target: 0x800022b4, r1: 0x803fff28, lr: 0xdeadbeef, ready: false },
   // The poll loop itself, with port 2 not ready: the measured stall.
   stall: { entry: 0x800a7130, target: 0x8000aa10, r1: 0x803fff10, lr: 0x80002214, ready: args.includes('--ready') },
 }[mode];
@@ -116,7 +122,7 @@ if (mode === 'stall') {
 }
 
 console.log(`[m0] mode ${mode}: entry 0x${cfg.entry.toString(16)} -> target 0x${cfg.target.toString(16)}`);
-console.log(`[m0] port 2 = ${cfg.ready ? '0xEF (bit 4 low: releases the wait)' : '0xFF (bit 4 set: MAME\'s own value, probe162)'}`);
+console.log(`[m0] port 2 = ${cfg.ready ? '0xEF (forced: bit 4 low, the probe19 experiment)' : '0xFF (as MAME reads it: probe162, and probe189 through the CPU space every frame)'}`);
 
 const watched = new Map([
   [0x8000aa10, 'udelay loop branch (the measured stall, probe18)'],
