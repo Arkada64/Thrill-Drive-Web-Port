@@ -175,7 +175,45 @@ export class Bus {
     //           with the host shadow at 0x80250330 (probe193: f488 shadow 0x80/lane 0x82, f492
     //           0x00/0x00, f494 0x80/0x80, f514 0x80/0x00).
     //
-    // The DSP side stays UNMODELLED, and that rests on the whole run, not a window. probe195 taps lane
+    // LANE 3 IS A MAILBOX, and the DSP side of it is now read out of the board's own program. konppc's
+    // PPC read is `m_dsp_comm_sharc[0] | (m_dsp_state << 16)`, so byte 3 is the DSP's byte and lane 0's
+    // low byte is the host's (`if (ACCESSING_BITS_0_7) m_dsp_comm_ppc[offset] = data & 0xff` in
+    // cgboard_dsp_comm_w_ppc); dsp_comm_sharc_r returns the latter and dsp_comm_sharc_w sets the
+    // former. The SHARC program that does it is at 0x20086-0x20095 of program RAM (dumped at frame 490
+    // by probe199 and disassembled with unidasm -arch sharc):
+    //
+    //   20086  R1 = DM(0x00, I0)          ; the host's byte
+    //   20087  R1 = R1 AND R14
+    //   2008a  R1 = BTGL R1 BY 7          ; invert bit 7
+    //   2008d  R3 = BTGL R3 BY 7,  DM(I0, M0) = R1   ; that inverted byte is the DSP's answer
+    //   2008e  R2 = BTGL R2 BY 7,  R0 = DM(I0, M0)   ; read the host's answer back
+    //   20090  COMP(R3, R0)
+    //   20091  IF NE, JUMP (0x0002008F)  ; wait for the host to echo the toggle
+    //   20092-0x20095                  ; then the next bit, 0x80 iterations
+    //
+    // and it is the mirror of the PPC's 0x80004590, which toggles bit 7 of its shadow and waits for the
+    // byte to come back toggled: host byte S -> DSP answers S^0x80 -> the PPC's `cmpl r3,r5` at
+    // 0x80004624 against its own toggled shadow passes. That is why 0x80006310 writes the shadow into
+    // lane 3 before the exchange - it is the byte the DSP then inverts.
+    //
+    // What the write taps showed, and how it fits: probe195/196 saw no CPU store to lane 3 anywhere in
+    // 3000 frames. That is not the same as the host not writing it - the handler is one dword at
+    // 0x780C0000-3 and the taps caught only the boot's dword-half stores, so a sub-dword store to this
+    // lane is not visible to them (the same blindness that hid RAM). The program above cannot complete
+    // its 0x80-iteration exchange without the host's byte, and probe198 shows it completing (the DSP is
+    // at the 0x2003C idle loop from frame 490), so the host's writes do happen. probe195/196 are
+    // therefore recorded as inconclusive about lane 3 rather than as evidence of absence, and
+    // probe197's earlier wording rests on the ones that is: lane 3 changes are the DSP's.
+    //
+    // WHAT IS STILL NOT MODELLED: the DSP re-runs that toggle on every one of its 0x80 exchanges
+    // (0x2008C `LCNTR = 0x0080, DO (0x20095)`), so its byte is a sequence, not a function of the host's
+    // last write. The PPC's 0x8000642C loop is the host half of the same link test and walks `arg1` up
+    // from 1 while `arg2` falls from 0x7E, comparing the byte each time; matching that needs the DSP's
+    // loop state (how many exchanges it has run, and whether it is in the 0x82/0xEC start-up phase),
+    // which is not read out yet. A static invert makes the first exchange at 0x80004590 return 0 -
+    // 0x800062D0 then proceeds past it - and the link-test loop still ends at 0x800064DC.
+    //
+    // probe195 taps lane
     // 0, lane 3 and the shadow separately across the 2D init; probe196 keeps the lane taps to frame
     // 3000, well past the main loop at frame 597, and counts every hit per lane and per PC. Over all
     // 3000 frames the register takes **7 writes in total, all to lane 0** (`80006970`, `8000699C`,
@@ -193,7 +231,9 @@ export class Bus {
       const off = a & 3;
       if (off === 1) return 0x80;
       if (off === 2) return 0x00;
-      if (off === 3) return this.cgLane3;
+      // The DSP's answer: the host's byte with bit 7 inverted, which is what the program above stores
+      // into the mailbox (`BTGL R1 BY 7` at 0x2008A, `DM(I0, M0) = R1` at 0x2008D).
+      if (off === 3) return (this.cgLane3 ^ 0x80) & 0xff;
       return this.cgCommand;
     }
     if (a >= 0x74000000 && a < 0x74080000) return 0;

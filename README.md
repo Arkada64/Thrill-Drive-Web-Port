@@ -154,33 +154,58 @@ engine's block was all zero before this work), then hands over to the `0x8000459
 to frame 3000 - well past the main loop at 597, so no truncated window can explain the result - and
 counts every hit per lane and per PC. Over all 3000 frames the register takes **7 writes in total, all
 to lane 0** (`80006970`, `8000699C`, `80006794`, `80054230` and the watchdog routine's PCs), all at
-frames 213-215, and **none** to lane 1, lane 2 or lane 3. So the host performs neither the loader's
-`sth` at `0x800063D4`/`0x800063E8` nor the handshake's `stb` at `0x80004614`: those stores exist in the
-image but never run, which is why no ack can be inferred from them. (An earlier revision of
-`engine/bus.js` did exactly that and has been reverted to a plain lane-3 latch.) Lane 3 is the board's:
-it keeps changing with no write to it, `0x82`/`0xEC` at the init and then `0x00`->`0x80`->`0x00` every
-~2 frames from frame 591 (`probe196` logs each step).
+frames 213-215, and **none** to lane 1, lane 2 or lane 3. What the taps caught is the boot's 16-bit
+stores into the low half of the dword; they do not report a byte store into lane 3, and that is not
+evidence that none happens - the CG program at `0x20086` cannot finish an exchange without the host's
+byte (below), so a sub-dword store into this lane is simply invisible to the taps, exactly as the RAM
+taps are. Lane 3's *value* is not the host's: `probe198` shows it is the CG program's own byte, `0x82`
+at frame 488 and `0xEC`/`0x80`/`0x00` after, while the DSP is executing.
 
 **The shadow byte at `0x80250330` stays unobserved, not unwritten.** RAM taps do not fire on this board
 - `probe193`'s read tap on that same byte missed while its value changed - so the shadow tap in probes
-195/196 shows nothing either way. What the write taps do establish is narrow and sufficient: the lane 0
-and lane 3 stores listed above are absent from the whole run.
+195/196 shows nothing either way.
 
-With that heuristic gone the failure is a single value, and it is measurable. `0x800062D0` seeds the
-shadow from lane 3 (`and r4,r4,0x80` at `0x800062FC`), and `0x80004590` then compares lane 3 with the
-toggled shadow, so passing needs lane 3 to read as the **complement** of what seeded the shadow. The
-machine's lane 3 is `0x82` at frame 488 (bit 7 set) and `0x00` by frame 492, which seeds a shadow of
-`0x80` and makes the comparison pass; the engine reads its own latch, which is the measured rest value
-`0x00`, so its shadow is `0x00`, the comparison returns `0x18000000`, and `0x800062D0` leaves through
-the error epilogue at `0x800064DC` - the run reaches `0x800064DC` with `lr = 0x80006430` and stops
-there. Everything before that matches: the engine's own dump at `0x80006314` reads `+0x10 = 0x000306F9`
-and `+0x18 = 0x78000000` in the block at `0x8025030C`, exactly `probe193`'s machine values.
+**Lane 3 is a mailbox, and its other side is read out of the board's program.** konppc's PPC read is
+`cgboard_dsp_comm_r_ppc` = `m_dsp_comm_sharc[id][offset] | (m_dsp_state[id] << 16)`: byte 1 is the
+DSP's state (`0x80` at rest, `probe197`), byte 3 the DSP's own byte, written only by `dsp_comm_sharc_w`
+from the SHARC's map, and the host's byte goes the other way (`dsp_comm_sharc_w`'s counterpart
+`cgboard_dsp_comm_w_ppc` stores bits 0-7 into `m_dsp_comm_ppc[offset]`, which `dsp_comm_sharc_r`
+returns). `probe198` dates the two sides: at frames 480-487 the SHARC is still in its boot ROM
+(`dspPC 0x20004`, `mode1 0`, `imask 0x0003`) and byte 3 is `0x00`; at **frame 488** the DSP is executing
+(`dspPC 0x2008F`, `mode1 0x1000`, `imask 0x0183`), byte 3 becomes `0x82` in that same frame, and from
+frame 490 it idles at `0x2003C` while byte 3 alternates `0x80`/`0x00`.
 
-`0x800022B4` is therefore **not** reached, and what is missing is precisely the CG board's DSP byte:
-nothing the host writes in 3000 frames puts a value in lane 3 - the whole run's comm traffic is those
-seven lane-0 bytes at frames 213-215 - and the `0x82`/`0xEC`/`0x80`/`0x00` sequence, about one value
-per frame, is generated inside the board. Modelling it from the frame samples
-would mean inventing that timing, so the engine leaves the DSP side unmodelled and stops here.
+`probe199` dumps program RAM word by word at that frame, and the code driving byte 3 is `0x20086`-
+`0x20095`:
+
+```
+20086  R1 = DM(0x00, I0)                     ; the host's byte
+20087  R1 = R1 AND R14
+2008a  R1 = BTGL R1 BY 7                     ; invert bit 7
+2008c  LCNTR = 0x0080, DO (0x20095) UNTIL LCE
+2008d  R3 = BTGL R3 BY 7,  DM(I0, M0) = R1   ; the DSP's answer
+2008e  R2 = BTGL R2 BY 7,  R0 = DM(I0, M0)   ; read the host's answer back
+20090  COMP(R3, R0)
+20091  IF NE, JUMP (0x0002008F)               ; wait for the host to echo the toggle
+```
+
+so the byte the host reads is the host's own, with bit 7 inverted, and the loop runs 0x80 exchanges. It
+is the mirror of the PowerPC's `0x80004590`, which toggles bit 7 of its shadow and waits for the byte to
+come back toggled - which is why `0x80006310` writes the shadow into lane 3 first.
+
+`engine/bus.js` now models that: the host's byte is latched and lane 3 reads `host ^ 0x80`. This is a
+direct reading of the program above, not a fitted value, and it is measurable progress - `0x80004590`
+now returns **0** for the first exchange, so `0x800062D0` no longer leaves at `0x800064DC` with
+`0x18000000`; the run reaches `0x80006434` with `r3 = 0` and enters the link-test loop at `0x8000642C`.
+
+`0x800022B4` is still **not** reached. The loop at `0x8000642C` is the host half of that same link test:
+it calls the handshake again 0x80 times, walking `arg1` up from 1 while `arg2` falls from 0x7E, and
+compares the byte each time; it ends at `0x800064DC` and the assert's hang loop at `0x8000A9AC` follows.
+What is missing is the DSP's *sequence*, not its rule: its byte is re-toggled once per exchange of its own
+0x80-iteration loop, so which value it holds on the n-th host exchange depends on the DSP's loop state
+(and on its `0x82`/`0xEC` start-up phase, which the program above does not explain). Reproducing that
+means executing the DSP program or reading its loop count out at each host write - neither is done yet,
+and the engine does not invent the sequence from the frame samples.
 
 That target is measured, not assumed: `probe173` follows the machine's own `PC` and finds it reaching
 `0x800022B4` and staying there in the main loop (`PC` alternating `0x800022B4` and `0x8008A720`, the
