@@ -43,6 +43,11 @@ export class Bus {
     this.reads7d00 = 0;
     this.led = 0;
     this.watchdogWrites = 0;
+    this.lanByte = 0;
+    this.lanBytes = 0;
+    this.lanCommand = 0;
+    this.lanBusy = 0;
+    this.lanReg = new Uint8Array(0x20);
     // The CPU's timebase, needed by the time-varying ports below. The runner points this at the
     // core's counter once both exist; before that the clock reads zero.
     this.timebase = () => 0;
@@ -102,6 +107,21 @@ export class Bus {
     if (a >= 0x7d040000 && a < 0x7d040100) return 0xff;
     // 0x7D010000-0x7D0100FF, measured by probe176: every byte reads 0x00.
     if (a >= 0x7d010000 && a < 0x7d010100) return 0;
+    // LAN-board register file, measured by probe179 (and certified by the boot's own table at
+    // 0x8023F330, which lists 0x7D050000-0x7D05001F against check codes). Offset 0 is the upload
+    // port: the boot expands a packet and hands every byte to a callback (0x800A88C0) that waits for
+    // its ready bit and then writes the byte here, storing error 1 in the expander's cell if a wait
+    // runs past 0x7D00 ticks. The ready bit is bit 7 - the routine's `rlwinm r0,r0,28,0xF` plus
+    // `mtcrf 0x01` puts the byte's *high* nibble in CR7 and `blt cr7` tests its MSB - and probe179
+    // measured 0x80 here while the boot was uploading (29,490 writes, one per expanded byte) and
+    // 0x00 once it was idle, which is also what the boot's own verification expects of this address.
+    // So the bit is a transfer flag: set by a byte write, cleared when the board command at
+    // 0x800A887C writes 0x80 to 0x7D040020.
+    if (a >= 0x7d050000 && a < 0x7d050020) {
+      const off = a & 0x1f;
+      // Offset 0 carries the transfer flag on top of whatever the board holds there.
+      return off === 0 && this.lanBusy ? (this.lanReg[0] | 0x80) : this.lanReg[off];
+    }
     if (a >= 0x7d010000 && a < 0x7d060000) return this.nvram[a - 0x7d010000] | 0;
     if (a >= 0x78000000 && a < 0x78010000) return this.shared[a - 0x78000000];
     if (a >= 0x780c0000 && a < 0x780c0004) return this.comm;
@@ -137,6 +157,30 @@ export class Bus {
     a >>>= 0;
     v &= 0xff;
     if (a >= RAM_BASE && a < RAM_BASE + RAM_SIZE) { this.ram[a - RAM_BASE] = v; return; }
+    // LAN-board ports (probe179): 0x7D050000 latches one byte per write - the upload of the expanded
+    // packet - and 0x7D040020 takes the board's command line (written 0 then 0x80 at 0x800A886C and
+    // 0x800A887C). Kept out of the nvram image, which is a separate device.
+    // LAN-board register file (see the read side): the boot writes a pattern here and reads it back
+    // at 0x800A8484, so the block holds what is written; offset 0 also counts the uploaded bytes,
+    // which are the expanded packet's bytes, one per write.
+    if (a >= 0x7d050000 && a < 0x7d050020) {
+      const off = a & 0x1f;
+      this.lanReg[off] = v;
+      if (off === 0) { this.lanByte = v; this.lanBytes += 1; }
+      return;
+    }
+    if (a >= 0x7d040000 && a < 0x7d040100) {
+      if ((a & 0xff) === 0x20) { this.lanCommand = v; if (v & 0x80) this.lanBusy = 0; }
+      return;
+    }
+    // LAN-board transfer bracketing (see the read side below): the routine raises bit 6 of
+    // 0x7D010004 to start a block (0x800A8794) and pulses 0x7D040020 low then 0x80 when it is done
+    // (0x800A886C, 0x800A887C). Inferred from those writes; the port's measured values are the two
+    // ends of it - 0x80 while the block is running, 0x00 once the board has taken it.
+    if (a >= 0x7d010000 && a < 0x7d010100 && (a & 0xff) === 4) {
+      if (v & 0x40) this.lanBusy = 0x80;
+      return;
+    }
     if (a >= 0x7d010000 && a < 0x7d060000) { this.nvram[a - 0x7d010000] = v; return; }
     if (a >= 0x7d000000 && a < 0x7d010000) {
       const off = a & 0xffff;

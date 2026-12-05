@@ -86,14 +86,29 @@ free-running nibble that advances once per ~100,831 timebase ticks, and that cou
 1000-change loop at `0x800A8AF0` finish inside its `0x09896800`-tick budget (1000 changes is ~100.8 M
 of the 160.5 M ticks). With the port modelled the five socket flags (`0x20`-`0x28`) pass.
 
-The boot then stops at the LAN-board firmware dialogue at `0x800A8740`. It clocks a byte out of
-`0x7D010004` and waits for bit 1 of the low nibble at `0x7D040040`, and that port is a live LAN-board
-register — `probe176` reads `0x20`, `0x00` and `0x40` there at different frames while the rest of
-the window floats at `0xFF`. Its protocol has not been measured: a read tap never fires on these
-403-internal ports (probe170's control read of the ROM-board port misses its own tap) and the
-script's reads do not return what the CPU sees. So the routine gives up after 1000 polls, returns its
-timeout code, records error `0x30`, and the POST parks on the error screen (a `0x80054024` delay loop
-with a 48 M-tick argument), and `0x800022B4` is still not reached.
+**The LAN upload is measured and modelled.** `0x800000D8` turned out to be an indirect call, not a
+store: `0x80053E08` takes `(src, callback)` and hands every expanded byte to the callback. The LAN
+path's callback is `0x800A88C0`, which waits for the ready bit of `0x7D050000`, writes the byte
+there, and stores error 1 in the expander's cell if a wait passes `0x7D00` ticks. `probe179` counts
+**29,490 writes** there for a packet whose header says 29,490 bytes (`0x7332`), so every wait
+succeeded, and it measured the port as `0x80` while the upload ran. The ready bit is bit 7: the
+routine's `rlwinm r0,r0,28,0xF` plus `mtcrf 0x01` puts the byte's high nibble in CR7 and `blt cr7`
+tests its MSB. The boot's own table at `0x8023F330` lists the fifteen addresses it verifies
+(`0x7D050000`-`0x7D05001F`, offset 0 expected `0x00` at rest), which matches the idle reading
+`probe179` saw. With the block modelled as a register file carrying that transfer flag - set when the
+routine raises bit 6 of `0x7D010004`, cleared by the `0x80` pulse it writes to `0x7D040020` - both LAN
+routines return 0 and the engine uploads 58,980 bytes (2 x 29,490).
+
+**Still short of the target.** With the upload fixed a long run of POST checks that used to fail now
+pass (`0x59`, `0x62`-`0x67`, `0x71`-`0x7E`), and the address the boot finally halts from moved from
+`0x800A9E70` to `0x800AA0F4`. What still fails is the LAN register self-test at `0x800A8484`: it walks
+that fifteen-entry table once per pass, writing `r29 + i` into each address and comparing the
+read-back, and the engine's block model still reports mismatches (bits 0-2 of `r31`, i.e. checks
+`0x30`-`0x32`), which records error `0x30` and ends the boot at `0x800A9C70`. `probe181` shows the
+block's rest state on the machine is not zero - a counter in offset 2, `0x55 0x55` at 6/7, `0xFF` at
+3, a `0x04`/`0x08` heartbeat at 0x0B, `0x30` at 1 and `0x01 FC` at 0x1B/0x1C - so the remaining work
+is that board's register semantics, which frame sampling cannot pin down. `0x800022B4` is therefore
+still not reached.
 
 That gap is the missing board, not the boot code: `probe173` follows the machine's own `PC` and finds
 it reaching `0x800022B4` and staying there in the main loop (`PC` alternating `0x800022B4` and
