@@ -12,12 +12,14 @@
  *   0x7D020000  M48T58Y Timekeeper NVRAM, 8 KB — §7: the boot verifies three block sums through it
  *               (probe188 reads the chip's first 16 bytes at this address)
  *   0x74000000  K037122 2D register window — accepted and dropped until the 2D layer is rendered
- *   0x78000000  CG shared RAM, 64 KB — §5: untouched during boot, written by the display list
+ *   0x78000000  CG shared RAM, 64 KB — §5: untouched during boot, but the 2D init zeroes all 0x8000
+ *               halfwords of it at 0x8000635C, refills it at 0x80006380, then sums it back at
+ *               0x80006390 (measured: the block reads zero at 0x80006370)
  *   0x780C0000  CG comm register, four lanes (probes 191-196): lane 0 the host's command, lane 1 the
- *               DSP's constant 0x80 status, lane 2 zero, lane 3 the DSP's byte. The board's side of
- *               lanes 1 and 3 is not modelled: lane 1 is a measured constant and lane 3 reads back
- *               only what the host latched, because the board writes that lane from its own side,
- *               where a CPU-space tap cannot see it
+ *               DSP's constant 0x80 status, lane 2 zero, lane 3 a mailbox with the host's byte on one
+ *               side and the DSP's on the other. Lane 1 is a measured constant; lane 3's DSP side is
+ *               modelled from the board's own program (probe199's dump of 0x20086-0x20095), not from
+ *               the lane taps, which never report a sub-dword store into this dword handler
  *   0x7A000000  Voodoo aperture — not modelled; dropped and counted
  *
  * Anything unmapped reads 0 and drops writes, but every dropped access is counted by page so a run
@@ -43,8 +45,8 @@ export class Bus {
     this.prgromHigh = prgrom ? prgrom.high : null;
     this.shared = new Uint8Array(0x10000);
     // The CG comm register as measured in probes 191-196: the host's own command in lane 0 and, in
-    // lane 3, whatever the host last latched there. The DSP's writes to lane 3 are not modelled; see
-    // the read path for why. Lane 1 is a constant and lane 2 is zero on the read side.
+    // lane 3, the DSP's byte, which the CG program's loop produces from the host's writes (read path).
+    // Lane 1 is a constant and lane 2 is zero on the read side.
     this.cgCommand = 0;
     // The DSP's byte as measured at the init: 0x00 until frame 487, 0x82 from frame 488 (probe197/198).
     this.cgLane3 = 0x82;
@@ -179,64 +181,69 @@ export class Bus {
     //           with the host shadow at 0x80250330 (probe193: f488 shadow 0x80/lane 0x82, f492
     //           0x00/0x00, f494 0x80/0x80, f514 0x80/0x00).
     //
-    // LANE 3 IS A MAILBOX, and the DSP side of it is now read out of the board's own program. konppc's
-    // PPC read is `m_dsp_comm_sharc[0] | (m_dsp_state << 16)`, so byte 3 is the DSP's byte and lane 0's
-    // low byte is the host's (`if (ACCESSING_BITS_0_7) m_dsp_comm_ppc[offset] = data & 0xff` in
-    // cgboard_dsp_comm_w_ppc); dsp_comm_sharc_r returns the latter and dsp_comm_sharc_w sets the
-    // former. The SHARC program that does it is at 0x20086-0x20095 of program RAM (dumped at frame 490
-    // by probe199 and disassembled with unidasm -arch sharc):
+    // LANE 3 IS A MAILBOX, and both sides of it are read out of the code. konppc's PPC read is
+    // `m_dsp_comm_sharc[0] | (m_dsp_state << 16)` (cgboard_dsp_comm_r_ppc), so byte 1 is the DSP's
+    // state (0x80 at every sample of probe197) and byte 3 the DSP's byte; `dsp_comm_sharc_w` is the
+    // only writer of the latter, and the host's byte travels the other way - `cgboard_dsp_comm_w_ppc`
+    // stores bits 0-7 into `m_dsp_comm_ppc[offset]`, which `dsp_comm_sharc_r` returns.
     //
-    //   20086  R1 = DM(0x00, I0)          ; the host's byte
-    //   20087  R1 = R1 AND R14
-    //   2008a  R1 = BTGL R1 BY 7          ; invert bit 7
-    //   2008d  R3 = BTGL R3 BY 7,  DM(I0, M0) = R1   ; that inverted byte is the DSP's answer
-    //   2008e  R2 = BTGL R2 BY 7,  R0 = DM(I0, M0)   ; read the host's answer back
-    //   20090  COMP(R3, R0)
-    //   20091  IF NE, JUMP (0x0002008F)  ; wait for the host to echo the toggle
-    //   20092-0x20095                  ; then the next bit, 0x80 iterations
+    // The CG program that drives it is at 0x20086-0x20095 (program RAM dumped by probe199,
+    // disassembled with `unidasm -arch sharc`), entered with the state probe200 reads: M0 = 0 (set at
+    // 0x2007D, so `DM(I0, M0)` *is* the mailbox), I0 = 0x03400000, R14 = 0x80.
     //
-    // and it is the mirror of the PPC's 0x80004590, which toggles bit 7 of its shadow and waits for the
-    // byte to come back toggled: host byte S -> DSP answers S^0x80 -> the PPC's `cmpl r3,r5` at
-    // 0x80004624 against its own toggled shadow passes. That is why 0x80006310 writes the shadow into
-    // lane 3 before the exchange - it is the byte the DSP then inverts.
+    //   20086  R8 = R8 XOR R8,  R1 = DM(0x00, I0)   ; R1 = the host's byte
+    //   20087  R1 = R1 AND R14                      ; keep bit 7 only
+    //   20088  R2 = 0x0000007F
+    //   20089  R2 = R2 OR R1,  R3 = R1              ; R3 = the bit being echoed
+    //   2008a  R1 = BTGL R1 BY 7                    ; invert it
+    //   2008b  R12 = 0x000000FF
+    //   2008c  LCNTR = 0x0080, DO (0x20095) UNTIL LCE
+    //   2008d  R3 = BTGL R3 BY 7,  DM(I0, M0) = R1  ; store the answer
+    //   2008e  R2 = BTGL R2 BY 7,  R0 = DM(I0, M0)  ; read the host's byte back
+    //   20090  COMP(R3, R0),  R0 = DM(0x00, I0)
+    //   20091  IF NE, JUMP (0x0002008F), ELSE R0 = R0 AND R12   ; wait for the host's echo
+    //   20092  COMP(R2, R0)
+    //   20093  IF NE, JUMP (0x00020093), ELSE R1 = R1 XOR R14
+    //   20094  R1 = R1 + 1
+    //   20095  R2 = R2 - 1,  USTAT1 = R2            ; DO-loop countdown
     //
-    // What the write taps showed, and how it fits: probe195/196 saw no CPU store to lane 3 anywhere in
-    // 3000 frames. That is not the same as the host not writing it - the handler is one dword at
-    // 0x780C0000-3 and the taps caught only the boot's dword-half stores, so a sub-dword store to this
-    // lane is not visible to them (the same blindness that hid RAM). The program above cannot complete
-    // its 0x80-iteration exchange without the host's byte, and probe198 shows it completing (the DSP is
-    // at the 0x2003C idle loop from frame 490), so the host's writes do happen. probe195/196 are
-    // therefore recorded as inconclusive about lane 3 rather than as evidence of absence, and
-    // probe197's earlier wording rests on the ones that is: lane 3 changes are the DSP's.
+    // The store at 0x2008D comes *before* the `XOR` and `+ 1` at 0x20093/0x20094, so one entry stores
+    // 0x00, 0x81, 0x02, 0x83, ... - the low 7 bits are the iteration index and bit 7 its parity - and
+    // `LCNTR = 0x80` ends the entry at 0x20095.
     //
-    // WHAT IS STILL NOT MODELLED: the DSP re-runs that toggle on every one of its 0x80 exchanges
-    // (0x2008C `LCNTR = 0x0080, DO (0x20095)`), so its byte is a sequence, not a function of the host's
-    // last write. The PPC's 0x8000642C loop is the host half of the same link test and walks `arg1` up
-    // from 1 while `arg2` falls from 0x7E, comparing the byte each time; matching that needs the DSP's
-    // loop state (how many exchanges it has run, and whether it is in the 0x82/0xEC start-up phase),
-    // which is not read out yet. A static invert makes the first exchange at 0x80004590 return 0 -
-    // 0x800062D0 then proceeds past it - and the link-test loop still ends at 0x800064DC.
+    // The host half is 0x80004590, read from the image: it toggles its shadow at 0x800045B8/0x800045C4,
+    // then builds `shadow | arg2`, stores that to lane 3 at 0x80004614, and compares the byte it read
+    // *before* that store (`r3`, from 0x80004610) with `(shadow ^ 0x80) | arg1` (`r5`, 0x80004618 -
+    // 0x80004624). Its caller 0x8000642C calls it 0x80 times, walking arg1 up from 1 while arg2 falls
+    // from 0x7E, which is the sequence above; that is why 0x80006310 writes the shadow into lane 3
+    // first - it is the byte the program then masks and inverts.
     //
-    // probe195 taps lane
-    // 0, lane 3 and the shadow separately across the 2D init; probe196 keeps the lane taps to frame
-    // 3000, well past the main loop at frame 597, and counts every hit per lane and per PC. Over all
-    // 3000 frames the register takes **7 writes in total, all to lane 0** (`80006970`, `8000699C`,
-    // `80006794`, `80054230`, plus the watchdog routine's PCs), all at frames 213-215, and **none** to
-    // lane 1, lane 2 or lane 3. So the loader's `sth` at 0x800063D4/0x800063E8 never run, the
-    // handshake's `stb` at 0x80004614 never runs, and lane 3 keeps changing anyway - 0x82/0xEC at the
-    // init, then 0x00->0x80->0x00 every ~2 frames from frame 591 (probe196 logs each step). The byte
-    // is the board's. (The shadow is the blind spot: RAM taps do not fire on this board - probe193's
-    // read tap on the same byte missed while its value changed - so its tap is a control, not
-    // evidence.) This bus therefore shows only the host's own latched byte, which stays at the measured
-    // rest value 0x00 unless the guest writes it. An earlier version raised 0x80 on a 0x1100 write to
-    // lane 0 and masked the latch with 0x80; both rested on stores no lane tap sees the CPU make, so
-    // they are gone.
+    // WHAT THE WRITE TAPS SHOW, AND WHAT THEY CANNOT. probe195/196 count every lane tap over 3000
+    // frames - well past the main loop at 597 - and the register takes **7 writes in total, all to
+    // lane 0** (`80006970`, `8000699C`, `80006794`, `80054230`, plus the watchdog routine's PCs), all at
+    // frames 213-215, and **none** to lane 1, 2 or 3. That is not evidence that the host never writes
+    // lane 3: the handler is one dword at 0x780C0000-3 and the taps only ever reported its dword-half
+    // stores, so a sub-dword store into lane 3 is invisible to them - the same blindness as RAM, where
+    // probe193's read tap missed the shadow byte at 0x80250330 while its value changed. The code
+    // settles it: 0x80004614 is a `stb` into lane 3 that the engine executes on every exchange, and the
+    // loop above cannot complete an exchange without the host's byte. So probe195/196 are recorded as
+    // inconclusive about lane 3, and the shadow byte as unobserved rather than unwritten.
+    //
+    // WHERE THE INIT STOPS. With the sequence modelled below, 0x80004590 succeeds on all 0x80 exchanges
+    // of the link test at 0x8000642C - the engine reaches 0x80006464, which only happens when every
+    // call returned success - and then stops at the 14-bit checksum compare at 0x800064B8: `r3 = 0x80`
+    // (the two following exchanges, indexes 0 and 1) against `r23 & 0x3FFF = 0x3CC9`, `r23` being the
+    // sum of 0x1500 halfwords read back from 0x78000000 after the call at 0x80006380 rewrites that
+    // buffer (it reads back zero at 0x80006370, before that call). Those two exchanges are the open
+    // question and are deliberately not tuned: the mailbox also carries values (`DM(0x03400000) = R15`
+    // at 0x201F0, `= USTAT2` at 0x20209/0x2021B, `= R12` at 0x200AE), so they may be the DSP reporting
+    // a checksum rather than the loop's next bytes, and probe200's taps on the SHARC's own mailbox
+    // address fired zero times, so that traffic is not measured yet.
     if (a >= 0x780c0000 && a < 0x780c0004) {
       const off = a & 3;
       if (off === 1) return 0x80;
       if (off === 2) return 0x00;
-      // The DSP's byte, which its loop advances one step per exchange (see the program and the host half
-      // quoted above).
+      // The DSP's byte: what the loop above last stored, advanced one step per host write.
       if (off === 3) return this.cgLane3 & 0xff;
       return this.cgCommand;
     }
@@ -305,17 +312,16 @@ export class Bus {
     }
     if (a >= 0x78000000 && a < 0x78010000) { this.shared[a - 0x78000000] = v; return; }
     // See the read side: the host owns lane 0 (its command) and the board drives lanes 1 and 2, which
-    // keep the values measured above whatever the host stores at them. Lane 3 holds the host's byte;
-    // the board's own writes to it are not modelled.
+    // keep the values measured above whatever the host stores at them. A write to lane 3 is the host's
+    // byte going into the mailbox (`m_dsp_comm_ppc`), which the CG program reads; the byte the host
+    // reads back is the DSP's answer, modelled here.
     if (a >= 0x780c0000 && a < 0x780c0004) {
       const off = a & 3;
       if (off === 0) { this.cgCommand = v; return; }
-      // One host write is one exchange. The DSP's loop body does `R1 = R1 XOR R14` (R14 = 0x80,
-      // probe200) at 0x20093 and `R1 = R1 + 1` at 0x20094, so its byte walks B -> (B ^ 0x80) + 1, and
-      // the byte the host reads next is that B: the write at 0x2008D stores R1 before the increment.
-      // That is what makes the host's link test work - 0x8000642C walks arg1 up by one per call and
-      // compares against `shadow ^ 0x80 | arg1`, whose bit 7 toggles in step because the shadow toggles
-      // too.
+      // One host write is one exchange of the DSP's loop. The store at 0x2008D comes before
+      // `R1 = R1 XOR R14` (0x20093, R14 = 0x80 from probe200) and `R1 = R1 + 1` (0x20094), so the byte
+      // the host reads back is the loop's iteration index with its parity in bit 7 - see the read side
+      // for the listing and the host half that depends on it.
       if (off === 3) {
         // The DSP's answer, from the loop at 0x20086-0x20095 as the entry sets it up (0x2007D-0x20086):
         // M0 = 0 so `DM(I0, M0)` is the mailbox itself, R14 = 0x80, R1 = host & R14 and then
