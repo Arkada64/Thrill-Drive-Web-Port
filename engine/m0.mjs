@@ -233,7 +233,7 @@ if (hitStop) {
 }
 console.log(`[m0] watched hits: ${[...hits.entries()].map(([a, n]) => `0x${a.toString(16)}x${n}`).join(' ') || 'none'}`);
 console.log(`[m0] sysreg port reads ${bus.reads7d00}, watchdog kicks ${bus.watchdogWrites}, LEDs 0x${bus.led.toString(16)}`);
-console.log(`[m0] CG comm: host command 0x${bus.cgCommand.toString(16)}, lane 3 0x${bus.cgLane3.toString(16)} (DSP byte = host bit 7 inverted | exchange count, see bus.js; lane 1 reads 0x80)`);
+console.log(`[m0] CG comm: host command 0x${bus.cgCommand.toString(16)}, lane 3 0x${bus.cgLane3.toString(16)} (DSP byte = loop index | its parity, see bus.js; lane 1 reads 0x80)`);
 console.log(`[m0] LAN board: ${bus.lanBytes} bytes uploaded, last byte 0x${bus.lanByte.toString(16)}, command 0x${bus.lanCommand.toString(16)}`);
 console.log(`[m0] unmapped reads: ${bus.top(bus.unmappedReads) || 'none'}`);
 console.log(`[m0] unmapped writes: ${bus.top(bus.unmappedWrites) || 'none'}`);

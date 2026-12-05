@@ -47,11 +47,10 @@ export class Bus {
     // the read path for why. Lane 1 is a constant and lane 2 is zero on the read side.
     this.cgCommand = 0;
     // The DSP's byte as measured at the init: 0x00 until frame 487, 0x82 from frame 488 (probe197/198).
-    // The DSP's byte as measured at the init: 0x00 until frame 487, 0x82 from frame 488 (probe197/198).
     this.cgLane3 = 0x82;
-    this.cgHostByte = 0;
+    // Exchanges the DSP's loop has stored since it entered 0x20086; its LCNTR is 0x80, so the index
+    // wraps there and the byte rests at 0x00/0x80 rather than counting on.
     this.cgCount = 0;
-    this.cgTrace = 0;
     this.unmappedReads = new Map();
     this.unmappedWrites = new Map();
     this.reads7d00 = 0;
@@ -238,12 +237,7 @@ export class Bus {
       if (off === 2) return 0x00;
       // The DSP's byte, which its loop advances one step per exchange (see the program and the host half
       // quoted above).
-      if (off === 3) {
-        if (process.env.M0_CG_TRACE && this.cgTrace++ < 60) {
-          console.log(`[cg] RD lane3 -> ${this.cgLane3.toString(16)} (host ${this.cgHostByte.toString(16)}, shadow ${this.ram[0x250330].toString(16)})`);
-        }
-        return this.cgLane3 & 0xff;
-      }
+      if (off === 3) return this.cgLane3 & 0xff;
       return this.cgCommand;
     }
     if (a >= 0x74000000 && a < 0x74080000) return 0;
@@ -323,7 +317,6 @@ export class Bus {
       // compares against `shadow ^ 0x80 | arg1`, whose bit 7 toggles in step because the shadow toggles
       // too.
       if (off === 3) {
-        this.cgHostByte = v;
         // The DSP's answer, from the loop at 0x20086-0x20095 as the entry sets it up (0x2007D-0x20086):
         // M0 = 0 so `DM(I0, M0)` is the mailbox itself, R14 = 0x80, R1 = host & R14 and then
         // R1 = BTGL R1 BY 7. The DO loop stores R1 at 0x2008D *before* `R1 = R1 XOR R14` (0x20093) and
@@ -335,9 +328,6 @@ export class Bus {
         const n = this.cgCount & 0x7f;
         this.cgLane3 = (n | ((n & 1) << 7)) & 0xff;
         this.cgCount = (this.cgCount + 1) & 0xff;
-        if (process.env.M0_CG_TRACE && this.cgTrace++ < 60) {
-          console.log(`[cg] WR lane3 = ${v.toString(16)} (shadow ${this.ram[0x250330].toString(16)}, n ${(this.cgCount - 1).toString(16)}) dsp -> ${this.cgLane3.toString(16)}`);
-        }
         return;
       }
       return;
