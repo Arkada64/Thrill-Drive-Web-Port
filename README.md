@@ -147,14 +147,30 @@ The `0x800062D0` that follows clears and uploads `0x8000` halfwords into CG shar
 reads `+0x10 = 0x000306F9`, `+0x18 = 0x78000000` in the block at `0x8025030C` on the machine; the
 engine's block was all zero before this work), then hands over to the `0x80004590` exchange with
 `arg2 = 0x7F`, and the first attempt returning `>= 0x10000000` at `0x80006434` sends it to the error
-epilogue at `0x800064DC`, which is where the engine now stops. The remaining gap is that exchange's
-acknowledgement: the host writes `shadow|0x7F` into lane 3 (`stb r5,-0x7EBD(r29)` at `0x80004614`), and
-the next call compares lane 3 with the newly toggled shadow. `probe191`/`probe193` measure lane 3 at
-`0x00` at rest and `0x80`/`0x00` from frame 490 on, with `0x82`/`0xEC` across the load itself, and
-lane 1 constant `0x80`; the engine's latch model reproduces the bit but the host's `0x7F` write clears it
-again, so the two still do not coincide and `0x800022B4` is not reached. That is a device question
-(the CG board's DSP side of the mailbox), not a path one, and it is not yet measured finely enough to
-model honestly.
+epilogue at `0x800064DC`, which is where the engine now stops. **The exchange is now measured, and the ack it was missing is the DSP's byte.** `probe195` taps lane
+0, lane 3 and the shadow separately for the whole init (frames 480-600) and sees **zero writes to all
+three**, with the same kind of tap that caught the boot's 7 lane-0 writes in `probe191`/`probe192` (the
+shadow alone is a blind spot: RAM taps do not fire on this board, `probe193`'s read tap on that byte
+missed while its value changed, so the shadow's writes stay unobserved - the lane taps are
+conclusive). So the host performs neither the loader's `sth` at `0x800063D4`/`0x800063E8` nor the
+handshake's `stb` at `0x80004614`, and the 0x80 ack that an earlier revision of `engine/bus.js` raised
+on a `0x1100` lane-0 write described a store the machine never makes. It has been removed; lane 3 is
+now the host's own latch and nothing else.
+
+With that heuristic gone the failure is a single value, and it is measurable. `0x800062D0` seeds the
+shadow from lane 3 (`and r4,r4,0x80` at `0x800062FC`), and `0x80004590` then compares lane 3 with the
+toggled shadow, so passing needs lane 3 to read as the **complement** of what seeded the shadow. The
+machine's lane 3 is `0x82` at frame 488 (bit 7 set) and `0x00` by frame 492, which seeds a shadow of
+`0x80` and makes the comparison pass; the engine reads its own latch, which is the measured rest value
+`0x00`, so its shadow is `0x00`, the comparison returns `0x18000000`, and `0x800062D0` leaves through
+the error epilogue at `0x800064DC` - the run reaches `0x800064DC` with `lr = 0x80006430` and stops
+there. Everything before that matches: the engine's own dump at `0x80006314` reads `+0x10 = 0x000306F9`
+and `+0x18 = 0x78000000` in the block at `0x8025030C`, exactly `probe193`'s machine values.
+
+`0x800022B4` is therefore **not** reached, and what is missing is precisely the CG board's DSP byte:
+nothing the host does in frames 480-600 puts a value in lane 3, and the `0x82`/`0xEC`/`0x80`/`0x00`
+sequence, about one value per frame, is generated inside the board. Modelling it from the frame samples
+would mean inventing that timing, so the engine leaves the DSP side unmodelled and stops here.
 
 That target is measured, not assumed: `probe173` follows the machine's own `PC` and finds it reaching
 `0x800022B4` and staying there in the main loop (`PC` alternating `0x800022B4` and `0x8008A720`, the

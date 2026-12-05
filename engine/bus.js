@@ -166,18 +166,22 @@ export class Bus {
     //   lane 1  reads 0x80 at every frame of 800, and still reads 0x80 while the host writes 0x01 and
     //           0x03 into that half, so it is the DSP's status line rather than a latch
     //   lane 2  reads 0x00 at every sample
-    //   lane 3  the DSP's acknowledgement: 0x00 at rest, 0x82 then 0xEC on the 2D init's first two
-    //           frames, then 0x80/0x00 from frame 490 on, and 0x80/0x00 again through the main loop,
-    //           in step with the host shadow at 0x80250330 (probe193 samples both per frame: f488
-    //           shadow 0x80/lane 0x82, f492 0x00/0x00, f494 0x80/0x80, f514 0x80/0x00). Every steady
-    //           lane-3 sample has its low seven bits zero, so the board drives bit 7 and does not echo
-    //           the host's low bits.
-    // That last point is what the 2D init's handshake needs. 0x80004590 toggles bit 7 of the shadow,
-    // waits, then compares lane 3 with the shadow (`cmpl r3,r5` at 0x80004624); its caller keeps only
-    // the result's low seven bits (`rlwinm r3,r3,7,0x3F80` at 0x800064AC, `rlwimi` from the first
-    // call's result) and compares that with zero, so 0x8000590C returns 0 - and the assert at
-    // 0x8000A980 passes - only when lane 3 reads back as 0x00 or 0x80. A single latched byte (the old
-    // model) answered lane 3 with the host's 0x03 and pinned the boot on that assert.
+    //   lane 3  the DSP's byte: 0x00 at rest, 0x82 then 0xEC on the 2D init's first two frames, then
+    //           0x80/0x00 from frame 490 on and again through the main loop, paired frame by frame
+    //           with the host shadow at 0x80250330 (probe193: f488 shadow 0x80/lane 0x82, f492
+    //           0x00/0x00, f494 0x80/0x80, f514 0x80/0x00).
+    //
+    // The DSP side stays UNMODELLED. probe195 taps lane 0, lane 3 and the shadow separately for the
+    // whole 2D init (frames 480-600): zero writes to all three, with the same kind of tap that caught
+    // the boot's 7 lane-0 writes in probe191/192, so the host runs none of the stores an ack could be
+    // inferred from - neither the loader's `sth` at 0x800063D4/0x800063E8 nor the handshake's `stb` at
+    // 0x80004614. (The shadow is the blind spot in that: RAM taps do not fire on this board - probe193's
+    // read tap on the same byte missed while the value changed - so the shadow's own writes stay
+    // unobserved. The lane taps do fire, so the lane 0/lane 3 part is conclusive.) What drives lane 3
+    // is inside the CG board, and this bus only shows the host's own latched byte, which stays at the
+    // measured rest value 0x00 unless the guest writes it. An earlier version raised 0x80 on a 0x1100
+    // write to lane 0 and masked the latch with 0x80; both described stores the machine does not
+    // perform, so they are gone.
     if (a >= 0x780c0000 && a < 0x780c0004) {
       const off = a & 3;
       if (off === 1) return 0x80;
@@ -249,26 +253,13 @@ export class Bus {
       return;
     }
     if (a >= 0x78000000 && a < 0x78010000) { this.shared[a - 0x78000000] = v; return; }
-    // See the read side: the host owns lane 0 (its command) and writes lane 3 to hand its shadow to
-    // the DSP (`stb r5,-0x7EBD(r29)` at 0x80004614 and 0x80006310), while lanes 1 and 2 are driven by
-    // the board and keep the values measured above whatever the host stores at them.
+    // See the read side: the host owns lane 0 (its command) and the board drives lanes 1 and 2, which
+    // keep the values measured above whatever the host stores at them. Lane 3 holds the host's byte;
+    // the board's own writes to it are not modelled.
     if (a >= 0x780c0000 && a < 0x780c0004) {
       const off = a & 3;
-      if (off === 0) {
-        this.cgCommand = v;
-        // The board raises its ack bit when the host starts a CG program load: the init writes
-        // 0x0100 and 0x1000 here at 0x800063D4/0x800063E8 (0x800063CC-0x800063F4), waits 0x7D00
-        // ticks, and probe191/193 read lane 3 as 0x82 then 0x80 across those frames while it held
-        // 0x00 at rest before them. Modelled as that measured transition, not as an echo.
-        if (v & 0x1100) this.cgAck = 0x80;
-        return;
-      }
-      // Lane 3 latches the host's byte, but the board drives the low seven bits: probe191/193 read
-      // back 0x82, 0xEC, 0x80 and 0x00 over the 2D init and 0x00 or 0x80 everywhere else, and
-      // every steady sample has those bits clear. The handshake at 0x80004614 writes `shadow|arg2`
-      // (the toggled shadow), the next call compares lane 3 with the newly toggled shadow before it
-      // writes, so a latch that keeps the previous byte lets the two coincide one call later.
-      if (off === 3) { this.cgAck = v & 0x80; return; }
+      if (off === 0) { this.cgCommand = v; return; }
+      if (off === 3) { this.cgAck = v; return; }
       return;
     }
     if (a >= 0x74000000 && a < 0x74080000) return;
