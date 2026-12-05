@@ -202,21 +202,31 @@ seeded to `0x80`, the caller needs `0x00`, then `0x81`, `0x02`, `0x83`, ... - bi
 host's own byte and the low bits counting exchanges.
 
 **The DSP's rule and sequence.** `probe200` reads the SHARC's registers at the init and finds
-`R14 = 0x80`, so the loop's `R1 = R1 AND R14` masks the host's byte to bit 7 and `BTGL BY 7` inverts it;
-`R1 = R1 XOR R14` (`0x20093`) and `R1 = R1 + 1` (`0x20094`) then walk the byte on, and `0x2008D` stores
-it for the host to read. `engine/bus.js` implements exactly that - lane 3 = `((host & 0x80) ^ 0x80) |
-(exchanges & 0x7F)` - and the engine's own trace reproduces the sequence the caller asks for
-(`0x00`, `0x81`, `0x02`, `0x83`, ...). It is a reading of the program, not a fitted value.
+`R14 = 0x80`, and the entry is set up at `0x2007D`-`0x20086` (`M0 = 0` so `DM(I0, M0)` *is* the mailbox,
+`I0 = 0x03400000`, `R1 = host & R14` then `BTGL R1 BY 7`). The DO loop stores `R1` at `0x2008D`
+*before* `R1 = R1 XOR R14` (`0x20093`) and `R1 = R1 + 1` (`0x20094`), so one entry stores
+`0x00, 0x81, 0x02, 0x83, ...` - the low 7 bits are the iteration index and bit 7 its parity - and
+`LCNTR = 0x80` ends the entry at `0x20095`. `engine/bus.js` implements that sequence, the one the
+caller at `0x8000642C` asks for as it walks `arg1` up, and the engine's trace reproduces it exactly.
+
+**What the two post-loop calls return is not settled by the program.** `0x8000646C` and `0x800064A0`
+pass `arg1 = arg2 = 0`, after the link test has used up the loop's 0x80 iterations, and the answer
+depends on whether the DSP re-enters the routine: if it does not, both calls read the byte the loop
+last stored (`0xFF` - index `0x7F` with parity 1); if it does, both are index-0 reads, i.e. `0x00` or
+`0x80`. Both are consistent with `probe197`'s resting `0x00`/`0x80`, and the seam cannot be observed:
+`probe200`'s taps on the SHARC's own mailbox address fire **not once** in frames 486-500, so the
+traffic is invisible from that side as well. It stays unmeasured rather than assumed.
 
 **Where the init now gets to, and what is left.** With that sequence the whole 0x80-exchange link test
 passes - the run reaches `0x80006464` (the loop exhausting its counter, which only happens when every
-call returned success), passes `0x80006494`, and stops at the 14-bit checksum compare at `0x800064B8`.
-That compare is not a lane-3 question: `0x80006390`-`0x800063C8` sums 0x1500 halfwords read back from
-the CG register block at `0x78000000` (after zeroing 0x8000 of them at `0x8000635C`) into `r23`, and
-`0x800064AC`-`0x800064B8` assembles `((second byte & 0x7F) << 7) | (first byte & 0x7F)` and compares it
-with `r23 & 0x3FFF`. `0x800022B4` is therefore still **not** reached, and the remaining unknown is the
-block's read-back value behind `r23` - it is not measured yet, and the engine does not tune the DSP
-bytes to make that comparison pass.
+call returned success), passes `0x80006494`, and stops at the 14-bit checksum compare at `0x800064B8`
+with `r3 = 0x80` (bytes of index 0 and 1 assembled as `(1 << 7) | 0`) against `r23 = 0x0002FCC9`, i.e.
+`r23 & 0x3FFF = 0x3CC9`. That compare is not a lane-3 question: `0x80006390`-`0x800063C8` sums 0x1500
+halfwords read back from the CG register block at `0x78000000` (after zeroing 0x8000 of them at
+`0x8000635C`) into `r23`, so the two sides only agree if the block reads back what was written. On the
+machine the region has just been zeroed, which points at a zero sum; the engine's model returns
+`0x0002FCC9`, so **the block's read-back is what has to be measured next**. `0x800022B4` is still **not**
+reached, and the DSP bytes were not tuned to make that comparison pass.
 
 That target is measured, not assumed: `probe173` follows the machine's own `PC` and finds it reaching
 `0x800022B4` and staying there in the main loop (`PC` alternating `0x800022B4` and `0x8008A720`, the

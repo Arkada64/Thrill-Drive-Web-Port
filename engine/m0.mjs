@@ -212,6 +212,7 @@ console.log('');
 console.log(`[m0] steps ${cpu.steps} in ${secs.toFixed(1)}s (${(cpu.steps / secs / 1e6).toFixed(1)}M/s)`);
 console.log(`[m0] pc=0x${(cpu.pc >>> 0).toString(16)}  lr=0x${(cpu.lr >>> 0).toString(16)}  r1=0x${cpu.r(1).toString(16)}  ctr=0x${(cpu.ctr >>> 0).toString(16)}`);
 console.log(`[m0] r3=0x${cpu.r(3).toString(16)} r6=0x${cpu.r(6).toString(16)} r7=0x${cpu.r(7).toString(16)} r8=0x${cpu.r(8).toString(16)} r9=0x${cpu.r(9).toString(16)} r12=0x${cpu.r(12).toString(16)}`);
+console.log(`[m0] r22=0x${cpu.r(22).toString(16)} r23=0x${cpu.r(23).toString(16)} r24=0x${cpu.r(24).toString(16)}`);
 console.log(`[m0] r28=0x${cpu.r(28).toString(16)} r29=0x${cpu.r(29).toString(16)} r30=0x${cpu.r(30).toString(16)} cr=0x${(cpu.cr >>> 0).toString(16)} tb=${cpu.tb}`);
 if (hitStop) {
   // M0_DUMP=<addr>,<addr>: print eight words at each address, to read the state a compare depends

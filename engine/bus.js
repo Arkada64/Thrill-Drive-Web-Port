@@ -324,13 +324,17 @@ export class Bus {
       // too.
       if (off === 3) {
         this.cgHostByte = v;
-        // The DSP's answer to exchange n: `R1 = R1 AND R14` masks the host's byte to bit 7, `BTGL BY 7`
-        // inverts it, and the exchange counter supplies the low bits - the loop's `R1 = R1 XOR R14` /
-        // `R1 = R1 + 1` (0x20093/0x20094). Measured against the host's own expectations: it seeds the
-        // shadow with bit 7 of the first read, writes 0x80, and then needs 0x00, 0x81, 0x02, 0x83 from
-        // `(shadow^0x80)|arg1` as `0x8000642C` walks arg1 up - which is this sequence exactly.
-        this.cgLane3 = (((v & 0x80) ^ 0x80) | (this.cgCount & 0x7f)) & 0xff;
-        this.cgCount++;
+        // The DSP's answer, from the loop at 0x20086-0x20095 as the entry sets it up (0x2007D-0x20086):
+        // M0 = 0 so `DM(I0, M0)` is the mailbox itself, R14 = 0x80, R1 = host & R14 and then
+        // R1 = BTGL R1 BY 7. The DO loop stores R1 at 0x2008D *before* `R1 = R1 XOR R14` (0x20093) and
+        // `R1 = R1 + 1` (0x20094), so over one entry the stored bytes are 0x00, 0x81, 0x02, 0x83, ... :
+        // the low 7 bits are the iteration index and bit 7 its parity. `LCNTR = 0x80, DO (0x20095)` ends
+        // the entry after 0x80 iterations, at which point the index wraps - which is why the byte rests
+        // at 0x00/0x80 (probe197) instead of counting on. That is also exactly what 0x8000642C asks for
+        // as it walks arg1 up against `(shadow^0x80)|arg1`.
+        const n = this.cgCount & 0x7f;
+        this.cgLane3 = (n | ((n & 1) << 7)) & 0xff;
+        this.cgCount = (this.cgCount + 1) & 0xff;
         if (process.env.M0_CG_TRACE && this.cgTrace++ < 60) {
           console.log(`[cg] WR lane3 = ${v.toString(16)} (shadow ${this.ram[0x250330].toString(16)}, n ${(this.cgCount - 1).toString(16)}) dsp -> ${this.cgLane3.toString(16)}`);
         }
