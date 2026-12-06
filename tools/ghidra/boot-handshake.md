@@ -6495,3 +6495,34 @@ reading of the table (`PX2` = bits 47..16, one word per byte) is not established
 what those bytes mean. Nothing was wired live on this basis: a wrong table would answer the guest
 with the wrong byte and hide the real work. The first byte that cannot be accounted for is `0x00`
 (target `0x000200C9`, mid-routine); `0x0C` is the only one that decodes to a routine entry.
+
+### 70.2 `0x2001C` is the list vector, not a mailbox dispatch
+
+`probe230` traces `:dsp1` over frames 596-612 (`dumps/p230-dsp.tr`, 437,044 bytes) while sampling
+the host's byte from data space `0x3400000` once per frame, and it settles the question: the block
+at `0x2001D`-`0x20025` is **never executed**.
+
+| PC | executions in the trace |
+|---|---|
+| `0x2001C` (`JUMP (0x00020098)`) | 9 |
+| `0x20098` (the walk's entry) | 9 |
+| `0x200A0` (dispatch by list index) | 9 |
+| `0x20815` (inside the tile handler `0x207F6`) | 78 |
+| `0x2001D`, `0x20020`-`0x20026` (the byte dispatch) | 0 |
+
+The host's byte read `0x0C` at every frame 585-618, `I4` walked the list (`0x400011`,
+`0x400073`, `0x4000D5`, `0x400153`, `0x400233`, `0x4002B1`, `0x400383`, `0x400463`, back to
+`0x400011`), and `R0`/`I15` were the tile handler's - the application was consuming lists the whole
+window.
+
+So `0x2001C` is the interrupt vector for the list walk (`JUMP 0x20098`), and the switch that follows
+it is code that this window never reaches; the 21-word table at `0x20026` is never consulted while
+the host writes `0x0C`. The premise that `0x1C` is the mailbox entry is wrong, so the byte-to-target
+pair it was meant to give does not exist there.
+
+What that implies: in the application era the DSP does not decode the host's byte at all. It reads
+`DM(0x3400000)` only in the loader (`0x20086`, the bit-7 link test), and its own status byte is
+written by the walk (`0x200AA`'s `BIT SET USTAT1 0x40`, `0x200D4`'s `BIT TOGGLE USTAT1 0x80`),
+independent of what the host wrote. probe214's `0x0C` at `0x03400000` is that status, not a command
+the DSP dispatched. The bus's mailbox model therefore should take its app-era answers from the
+USTAT1 writes the walk makes, and the `0x20026` table stays unported because nothing reaches it.
