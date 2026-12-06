@@ -1115,7 +1115,7 @@ routine contains no store into 0x7400xxxx below 0x74010000.
 | 0x80050AB8 | `0x80050C1C` — nibble-expanded glyphs into char RAM |
 | 0x80050ABC | `0x80050BD4` — five constants into tile RAM |
 | 0x80050AC8-0x80050AE0 | `[0x74010030] = global+0x340`, `global+0x344 = 3`, `[0x74010034] = 3`, `[0x74010062] = 1` |
-| 0x80050AE4 | `0x8000A980` — an assert: infinite `udelay(0x4B4B40)` if its check fails |
+| 0x80050AE4 | `0x8000A980` — an assert: a `0x4C4B40 << 5` tick delay, then an infinite self-branch, if its check reports nonzero (§70.3) |
 | 0x80050AE8-0x80050B08 | `0x80008F78`, `0x8000A5CC`, `0x800090A8` loop, `0x80009050` — the display list |
 | 0x80050B0C-0x80050B30 | `OR 0x10` into `[[r2+8]+0x26]`, stored back, and its low half written to `0x780C0000` |
 | 0x80050B34 | `0x800065E4` — `([global+0x0B] & 0xFE)` to `0x7D010007` |
@@ -6541,9 +6541,9 @@ some point before 336,592,896 steps the guest is inside `0x8000A980` - the routi
 record as an assert (§18, called from `0x80050AE4` in the 2D init) - with `PC` and `lr` at
 `0x8000A9AC` and the `udelay` loop at `0x8000AA10`, i.e. it fails a check and asserts.
 
-**The halt is not the mailbox wait, and this correction replaces an earlier guess.** `0x800065B0`
-- the wait that compares bits 6-7 of the DSP's byte with the tag at `[CH+0x24]` - is **never
-executed** in this run: `M0_STOP=0x800065b0` spends the whole 400,000,000-step budget without
+**The halt is not the `0x800065B0` wait, and this correction replaces an earlier guess.**
+`0x800065B0` - the wait that compares bits 6-7 of the DSP's byte with the tag at `[CH+0x24]` - is
+**never executed** in this run: `M0_STOP=0x800065b0` spends the whole 400,000,000-step budget without
 firing, and the run's own watch list never sees it either. It sits after the main loop is entered,
 which never happens. The assert's own words at `0x8000A980` say where the check is:
 
@@ -6564,12 +6564,69 @@ which never happens. The assert's own words at `0x8000A980` say where the check 
 
 The `bl` at `0x8000A994` lands on `0x800090BC` (`0x8000A994 - 0x18D8`), not on the `0x80004638` an
 earlier reading of these words gave. That routine takes `[r2+8]` (the channel pointer), writes
-`0x306F9` to `+0x10`, `0` to `+0x14` and `+0x1C` and `0x78000000` to `+0x18`, then calls
-`0x80005910`; when the call returns 0 the `beq` at `0x8000A9A4` skips the `bl` and falls onto the
-self-branch above. Measured: the same call returned `0x5` at step 176,342,822 and 0 later, and
-`0x8000A980` is entered at step 174,618,321 with `r3 = 0x7403BF50`, `r5 = 0x74043FFF`,
-`lr = 0x80050AE8`. What `0x80005910` tests is not ported, so which condition it reports stays
-unestablished; it is not this section's mailbox byte, which §70.4 measures separately.
+`0x306F9` to `+0x10`, `0` to `+0x14` and `+0x1C` and `0x78000000` to `+0x18`, then tail-branches
+(`b 0x8000590C`) into `0x80005910`, so it returns exactly what `0x80005910` returns. An earlier
+reading of the branch above had it backwards: `r3 != 0` takes the `bl` at `0x8000A9A8` and falls
+onto the self-branch at `0x8000A9AC`, while `r3 == 0` branches to `0x8000A9B0`, restores `r1` and
+`lr` and returns. So the halt is a *nonzero* code, and `0x8000A9D4` is a delay: it shifts the
+code left five (`slwi r31,r31,5`), spins the loop at `0x8000A9F4`-`0x8000AA30` (the `udelay` counted
+at `0x8000AA10`) for that many timebase ticks and returns to the self-branch. `r3` is the fixed
+`0x4C4B40` set at `0x8000A9A0`, so the delay is always `0x4C4B40 << 5` = `0x9896800` ticks
+(160,000,000), not the failing code: measured, the self-branch at `0x8000A9AC` is reached at step
+336,342,852, 160,000,030 steps after the assert's return.
+
+**Measured:** `M0_STOP=0x8000a998` stops at step 176,342,822 with `r3 = 0x5`, and
+`M0_STOP_N=2` never fires in the whole 400,000,000-step budget - the assert's call happens once and
+reports code `5`, `0x80005910`'s fourth test. `0x80005910` numbers its returns by the test that
+fails:
+
+| code | test |
+|---|---|
+| 1 | `0x8000597C`: `[[r2+4]+0x0B] & 0xC0 == 0` - the early out at `0x80005980`, before any posting |
+| 2 | `0x800062D0` |
+| 3 | write `0x0D` to `0x780C0003` and wait for it (`0x8000466C`, `r3 = 0x0A` retries) |
+| 5 | `0x80003E34`, the parameter-window self-test |
+| 7 | `0x800038CC`, or the second `0x80002F30` dispatch (both branch to `li r3,0x7`) |
+| 8 | the first `0x80002F30` dispatch on the block at `r1+0x68` |
+| 0xA, 0xB | the two `0x800040E4` submits at `r28+0xF00` (`0x240`/`0x27C0`, then `0x2800`/`0x2800`) |
+| 0 | all of them passed |
+
+**Which check fails, measured.** `M0_STOP=0x80005a34`, the instruction after `bl 0x80003E34`, gives
+`r3 = 0x20000000`; `M0_RING=1` shows that value coming from `0x800046F8` and leaving `0x80003E34`
+through its first `cmpwi` (`0x80003F24`) and its `bne` to the common exit at `0x800040C0`, so the
+first sub-check fails before any of the `0x03500000` reads are reached. That sub-check is a
+parameter-window write: `lis r3,0x340; addic r3,r3,0x1` = `0x03400001`, `li r4,4`,
+`bl 0x8000614C`, and its return is passed straight out. `0x8000614C` stores command `0x0F` and the
+address and word halves into `0x780C7F80`-`0x780C7F8C`, toggles the channel's tag byte `[CH+0x24]`
+(`xori 0x80` at `0x80006248`), and tail-branches to `0x8000466C` with `r3 = 5`, the retry count.
+
+`0x8000466C` is the wait that fails. Each pass reads `0x780C0003` and spins `0xC80` timebase ticks
+(`0x8000469C`-`0x800046AC`); when `r31 > r3` it returns `0x20000000` at `0x800046F8` (the timeout),
+otherwise it xors the channel's tag byte `[CH+0x24]` with the mailbox byte and moves the xor's
+bit 7 into `CR7`'s LT (`0x800046C8`-`0x800046CC`, `rlwinm` then `mtcrf 0x1`), looping back to
+`0x80004690` while that bit differs; when it matches, the answer is accepted only if its bits 0-6
+are zero (`rlwinm.` at `0x800046D8`) - returning `0` then, and `0x10000000 | answer` otherwise. The
+two conditions are therefore "bit 7 equals the tag" and "bits 0-6 are zero", i.e. exactly `0x80`
+while the tag's bit 7 is set.
+
+Measured at the timeout (`M0_STOP=0x800046f8`, step 176,342,799): `r29 = 5`, `r31 = 6`, `r8 = 0x0C`
+- the answer byte - and `M0_DUMP=0x80250350` gives the channel pointer `0x8025030C`, whose word at
+`+0x24` reads `0x80003103`, so the tag byte is `0x80`. The answer `0x0C` fails both conditions: bit
+7 is clear against the tag's set bit, and bits 0-6 are `0x0C` rather than zero. The five retries are
+spent, the wait returns `0x20000000`, `0x80005910` returns `5`, and the assert halts.
+
+The wait the same routine makes for its `0x0D` write passes, which is what shows these are the two
+conditions being applied: `M0_STOP=0x800046d0 M0_STOP_N=1` - the first pass of this wait anywhere in
+the boot, step 176,323,260 - has `r29 = 0x0A` (matching the `li r3,0xa` at `0x800059E8`), the answer
+`0x00` and `CR7`'s LT clear, so bit 7 matched the tag (whose bit 7 was clear then, the other side of
+the toggle) and bits 0-6 were zero, and it returned `0`.
+
+So the check that fails is `0x80003E34`'s first sub-check, the answer to the `0x0F` parameter-window
+write to `0x03400001`; the byte it wants there is the tag with bits 0-6 clear (`0x80` on this boot),
+and the engine answers `0x0C` (`wrote 0xf, answer 0xc`, §70.4). Its bit 7 comes from the byte the
+guest wrote to `0x780C0003` - the `0x0F` command, which carries no tag - rather than from the tag
+the guest toggles at `[CH+0x24]`, and its bits 0-6 are `0x0C` where the wait demands zero. What the
+real board answers on this exchange is not measured by this run.
 
 ### 70.4 The split answer: bits 0-6 from USTAT1, bit 7 from the guest's tag
 
@@ -6582,7 +6639,8 @@ wrote in the same exchange. The loader era's answers are unchanged, since that i
 `0x800022B4` is **still not reached**, and the run ends in exactly the state §70.3's USTAT1-only row
 records - 400,000,000 steps, `PC = lr = 0x8000A9AC`, `r3 = 0x98A6800`, mailbox ppc `0x0F` / sharc
 `0x0C`, 0 walks, 0 records, no display script, `[0x80250000] = 0`, watchdog kicks 19,737. So the
-split changes nothing on this boot, and neither half of it is the reason for the halt.
+split changes nothing on this boot: what the halt rejects is the byte both of its halves produce
+(`0x0C`), not a difference between them (§70.3).
 
 Why it changes nothing, measured:
 
@@ -6594,15 +6652,21 @@ Why it changes nothing, measured:
   176,323,361. The second is the app-era branch, and with bit 7 clear the split puts bit 6 of the
   answer at 0 and leaves `0x0C` - the same byte `ustat1 & 0xFF` gave.
 
-So the answer the split produces here is byte-identical to the previous one, and the boot's halt is
-the 2D init's submit assert at `0x8000A980` (§70.3), which no mailbox byte reaches: the routine
-`0x800090BC` hands to `0x80005910` tests something that is not ported.
+So the answer the split produces here is byte-identical to the previous one - but the boot's halt is
+on a mailbox byte after all: `0x80005910`'s fourth test, the wait for the answer to the `0x0F` write
+to `0x03400001`, rejects the `0x0C` it gets, because bit 7 differs from the tag `0x80` at
+`[CH+0x24]` and bits 0-6 are not zero (§70.3).
 
-**What this settles and what it does not.** It settles that the split is faithful to the two writers
-of `m_dsp_comm_sharc` - the walk's USTAT1 stores for bits 0-6, the guest's tag for bit 7 - and that
-on a boot with no list it is indistinguishable from the USTAT1-only answer, so it is not what a boot
-failure can be attributed to. It does not settle any case where the two bit-7 sources disagree: that
-needs a run that completes a walk, which this boot does not, so a walk's `0xCC`/`0x4C` is still only
-what the port predicts from `0x200AA`/`0x200D4`, not a measured mailbox byte.
+**What this settles and what it does not.** It settles that on a boot with no list the split is
+indistinguishable from the USTAT1-only answer, and that the byte it produces (`0x0C`) is the byte
+the guest's wait rejects - so what this boot fails on is the answer itself, not a difference between
+the split and the USTAT1-only answer. It does not settle which writer is right for bit 7: that needs
+a run that completes a walk, and this boot makes none, so a walk's `0xCC`/`0x4C` is still only what
+the port predicts from `0x200AA`/`0x200D4`, not a measured mailbox byte.
+
+It also shows that the guest's tag and the byte the guest writes are two different things: the `0x0F`
+command carries no tag, while the tag the guest toggles at `[CH+0x24]` (`0x80006248`) is `0x80`, and
+that is the byte `0x8000466C` compares against. The model takes bit 7 from the written byte
+(`v & 0x80`), so on this exchange it answers `0x0C` where the wait wants `0x80` (§70.3).
 
 Checks after the change: `verify-frame`, `verify-console`, `compare-frame` and `dsp-check` all exit 0.
