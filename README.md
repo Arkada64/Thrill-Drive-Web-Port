@@ -148,8 +148,12 @@ than useless for the *second* wait at `0x800A71D8`, which wants that bit **high*
 measured `0xFF` the init runs on: `0x80002214`, the measured return address, at step 173.6 M, then the
 2D init `0x8000225C` -> `0x80050A28`.
 
-**Where it stops now: the frame handler commits, and the walk stops on an unmodelled record.** The
-path up to the 2D init is unchanged and now runs through the whole CG init: `0x8000590C`'s gate is
+**Where it stops now: the main loop, with every committed list walked whole.** The run stops nowhere:
+it reaches `0x800022B4`, the frame handler commits a list every frame, and each of those 113 lists is
+consumed to its index-0 terminator - no index in any of them is unported - with the tile records
+reaching the VRAM model. What it has still never produced is a pixel: the channel-6 blit records are
+counted, not moved (`boot-handshake.md` §70.10). The path up to the 2D init is unchanged and now runs
+through the whole CG init: `0x8000590C`'s gate is
 `lbz r5,0xB(r5)` on `*(r2+4)` then `andi. r5,r5,0xC0` (`bne 0x80005990` at `0x8000597C`), and
 `probe194` measures that byte at **`0xC0`** on the machine (`p4 = 0x80250004`), so the CG init runs.
 `0x800062D0` then clears and uploads `0x8000` halfwords into CG shared RAM (`probe193` reads
@@ -415,7 +419,9 @@ after the loop starts waits at `0x8007E964` (`bl 0x800090A8` until the mailbox a
 agrees. The run therefore parks in that wait: the main loop's own pass count stops at 158,253, the profile
 is 1.13M passes of the predicate at `0x800065B0` over 40M steps, and the guest never sends another message.
 Everything past that send - whatever the game asks of the CG board in response - is unreachable until the
-byte's real behaviour is measured.
+byte's real behaviour is measured. (This paragraph records the state before it was: the byte is now the
+ported SHARC end handler's own answer, the run no longer parks, and the list is committed every frame -
+see **The mailbox byte is now the SHARC's own** above.)
 
 What that window holds is measured (`probe205`-`probe210`). The addresses the test passes are the SHARC's
 own data space: `:dsp1.spaces["data"]` reads `0x03500000` = `0x0001121A` (words `0x121A`, `0x0001`) and

@@ -7204,7 +7204,7 @@ is the window read, so it lands as 0.
 | records in the walk | walks |
 |---|---|
 | 1 (a bare terminator) | 3 |
-| **4** (indices `2`, `3`, `1`, `61`) | **102** |
+| **4** (prefix `2`, `3`, `1` + a `0x61`/`0x62` blit) | **102** |
 | 5 | 4 |
 | 6 | 1 |
 | 30 (the 2D init's list) | 1 |
