@@ -40,6 +40,15 @@
  *                    index; the raw words go to `I7 - 0x20`/`-0x1F`/`-0x1E`.
  *   0x20182-0x20189  `index 7`: two 16-bit values into F0/F1, the next index, and the raw
  *                    words to `I7 - 0x0D`/`-0x0C`.
+ *   0x2018A-0x201A1  `index 8`: three words - a packed word, a value and the next index. Bits 4..3
+ *                    of the packed word (`FEXT R12 BY 3:2`) walk a three-step compare cascade that
+ *                    selects between the pair this port records as `R1`/`R2` (`0x24266`/`0x245C1`,
+ *                    `0x242A7`/`0x24573`, or the scale and the doubled bits-15..5 field it already
+ *                    has); bits 2..0 (`FEXT 0:3`) are the fractional part, and the value goes to
+ *                    `I6 - 0x14` and the next index to `I6 - 0x15`.
+ *   0x201A2-0x201BB  `index 9`: two words - the packed word and the next index. Bit 3 picks a pair
+ *                    (`0x2466D`/`0x24727`, or nothing when set), bits 2..0 and 15..4 feed the float
+ *                    path, and the stores are the six slots around `I7` listed below.
  *   0x2012A-0x20161  `index 3`: six words and the next index; `M6 = w0`, `M7 = w1`, `I1 = w2`,
  *                    `I2 = w3` and the -443 pair (`0xFE45`, sign-extended) goes to the
  *                    projection state at `0x28220`; `0x2400046` and `0x2400047` are built from
@@ -50,6 +59,18 @@
  *                    index - written to `0x2400044`/`0x2400052`/`0x240004C`/`0x2400049`, with
  *                    the delay-slot overwrites that make the final values `0x44 = w5:w6`,
  *                    `0x4C = 0`, `0x49 = 0`.
+ *   0x20784-0x207AC  `indices 0x37`-`0x3A`: three words each - a 32-bit value built high-half-first
+ *                    and the next index - written to `0x2400051`, `0x2400052`, `0x240004D` and
+ *                    `0x2400041`; each waits on `IRPTL` bit 17 before storing. `0x3B` is the same
+ *                    shape with two words: the value is a whole 32-bit word, and it goes to
+ *                    `0x2400042`.
+ *   0x207B5-0x207E1  `indices 0x3C`-`0x3F`: three words, the same 32-bit value built high-half-first,
+ *                    into `0x240004B`, `0x2400043`, `0x2400044` and `0x240004C` (entry `0x3D`,
+ *                    `0x207BF`, is the 0x1F-iteration copy into `0x2400058`-`0x2400076` and is not
+ *                    ported: no list this engine has walked uses it).
+ *   0x207EC-0x207F5  `index 0x41`: three words into `0x2400050`.
+ *   0x2098E-0x209A1  `indices 0x4E` and `0x4F`: three words each, the same 32-bit value, into the
+ *                    VRAM packet buffers `0x24802C2` and `0x24804C2`.
  *   0x207F6-0x2084C  `index 0x42`: the 14-word tile record (source in the CG ROM window, VRAM
  *                    destination, stride, width-1, height, format, next index) and its copy
  *                    loops at `0x20811`-0x2081B and `0x20823`-0x20844`.
@@ -62,10 +83,15 @@
  * transcribed is the packet length, the next index and every data-memory store the handler
  * makes. The scaling arithmetic is named where it matters but not modelled.
  *
- * Not ported, and it throws rather than guessing: the other dispatch entries (`0x62`, `0x08`,
- * `0x09` and the rest of the table probe231 dumped), the DMA channel 6 transfer and the CG-ROM
- * side of a tile upload. A record whose index is not below therefore
- * stops the walk with its address, instead of producing a plausible-looking frame.
+ * Records 8 and 9 pass `R1`/`R3` between them - record 9's bit-3 branch reads the pair record 8
+ * left - so this port carries those two registers across the walk and says where each value comes
+ * from. `R6` and `R7`, which record 9 also stores, are only ever loaded by float paths, so those two
+ * slots land as 0: "not known", not measured.
+ *
+ * Not ported, and it throws rather than guessing: the other dispatch entries (`0x62`, `0x0A`,
+ * `0x3C`-`0x3E` and the rest of the table probe231 dumped), the DMA channel 6 transfer and the
+ * CG-ROM side of a tile upload. A record whose index is not below therefore stops the walk with its
+ * address, instead of producing a plausible-looking frame.
  */
 
 /** The DSP's own address of shared RAM (`I4 = 0x00400000`, `0x20098`, and `I1 = 0x00400000`,
@@ -87,13 +113,50 @@ const HANDLERS = new Map([
   [0x05, 0x2016c],
   [0x06, 0x20177],
   [0x07, 0x20182],
+  [0x08, 0x2018a],
+  [0x09, 0x201a2],
+  [0x37, 0x20784],
+  [0x38, 0x2078e],
+  [0x39, 0x20798],
+  [0x3a, 0x207a2],
+  [0x3b, 0x207ac],
+  [0x3c, 0x207b5],
+  [0x3e, 0x207ce],
+  [0x3f, 0x207d8],
+  [0x40, 0x207e2],
+  [0x41, 0x207ec],
+  [0x4e, 0x2098e],
+  [0x4f, 0x20998],
   [0x42, 0x207f6],
   [0x62, 0x20cbf],
 ]);
 
-/** `I7 = 0x28220` (`0x20040`'s startup writes `I7` with `0x28220`), the base every one of these
- *  handlers addresses as `DM(offset, I7)`. */
+/** The register-write records `0x20784`-`0x207AC` and `0x207D8`: handler address -> the Voodoo
+ *  register offset its delay-slot store writes. Each reads a value and the next index. */
+const REG_RECORDS = new Map([
+  [0x20784, 0x51],
+  [0x2078e, 0x52],
+  [0x20798, 0x4d],
+  [0x207a2, 0x41],
+  [0x207ac, 0x42],
+  [0x207b5, 0x4b],
+  [0x207ce, 0x43],
+  [0x207d8, 0x44],
+  [0x207e2, 0x4c],
+  [0x207ec, 0x50],
+]);
+
+/** The two records whose delay slot writes the three-word VRAM packet instead of a register:
+ *  handler address -> the word of the `0x2480200`/`0x2480400` buffer pair (`0x20996`, `0x209A0`). */
+const VRAM_RECORDS = new Map([
+  [0x2098e, 0x2c2],
+  [0x20998, 0x4c2],
+]);
+
+/** `I7 = 0x28220` and `I6 = 0x28263` (`0x20043`/`0x20042` of the startup): the two bases these
+ *  handlers address as `DM(offset, I7)` and `DM(offset, I6)`. */
 const I7 = 0x28220;
+const I6 = 0x28263;
 
 /** `R1 = FEXT R1 BY 0:16 (SE)`: the 16-bit half of a packet word, sign-extended. */
 const sext16 = (v) => ((v & 0x8000) ? (v | 0xffff0000) >>> 0 : v >>> 0);
@@ -142,6 +205,14 @@ export class SharcApp {
      *  `I7 + 0x18`/`0x19` in its delay slots. Zero is "not known", not a measured value. */
     this.latchR2 = 0;
     this.latchR3 = 0;
+    /** `R1`/`R3` as records 8 and 9 leave them: record 9's bit-3 branch reads the pair record 8
+     *  selected, so the walk carries those two registers. Before either record runs they are 0,
+     *  which is "not known", not a measured value. */
+    this.regR1 = 0;
+    this.regR3 = 0;
+    /** Records the walk just consumed (including the index-0 terminator), against the cumulative
+     *  `records`. */
+    this.lastWalkRecords = 0;
     this.trace = [];
   }
 
@@ -191,6 +262,7 @@ export class SharcApp {
    */
   walk(shared, start = DSP_SHARED_BASE) {
     this.walks += 1;
+    const before = this.records;
     let i4 = start;
     const words = [];
     const read = () => {
@@ -209,6 +281,7 @@ export class SharcApp {
     for (;;) {
       const handler = HANDLERS.get(index & 0xffff);
       if (handler === undefined) {
+        this.lastWalkRecords = this.records - before;
         throw new Error(
           `sharc: index 0x${(index & 0xffff).toString(16)} at 0x${(i4 - 1).toString(16)} has no ported handler`,
         );
@@ -217,7 +290,7 @@ export class SharcApp {
       this.trace.push({ at: i4 - 1, index: index & 0xffff, handler });
 
       if (handler === 0x200aa) {
-        return this.finish(i4);
+        return this.finish(i4, this.records - before);
       }
       if (handler === 0x20122) {
         // 0x20122-0x20127: one word, the next index; `DM(0x0240004A) = R1` with R1 = 0.
@@ -299,6 +372,70 @@ export class SharcApp {
         this.dm.set(I7 - 0x0c, sext16(w1));
         continue;
       }
+      if (handler === 0x2018a) {
+        // 0x2018A-0x201A1: three words - the packed word (`R12`), the value (`R11`) and the next
+        // index (`R0`, moved to `I0` at 0x2018F).
+        const w0 = read();
+        const w1 = read();
+        const w2 = read();
+        // 0x2018B: `R3 = FEXT R12 BY 3:2` - bits 4..3, the pair selector.
+        const sel = (w0 >> 3) & 3;
+        // 0x2018C/0x2018D: `R2 = FEXT R12 BY 5:11 (SE)` then `R2 = R2 + R2`; `R1 = DM(0x05, I6)`
+        // is the scale the FLOATs use, and it is `R1`'s value only for selector 0.
+        const doubled = (((sext16(w0) >> 5) * 2) >>> 0);
+        this.regR1 = this.dm.get(I6 + 5) >>> 0;
+        let r2 = doubled;
+        // 0x20192-0x20198: the cascade. Selector 0 jumps straight to the stores with the scale and
+        // the doubled field still in R1/R2; selector 1 takes the first pair; 2 and 3 fall through to
+        // `0x20198`'s `R1 = 0x242A7`, which overwrites `0x20196`'s `0x24235` and leaves `0x20197`'s
+        // `0x24573` as the second word. The decrements also leave `R3` at 1 only for selector 3.
+        if (sel === 1) {
+          this.regR1 = 0x24266;
+          r2 = 0x245c1;
+        } else if (sel >= 2) {
+          this.regR1 = 0x242a7;
+          r2 = 0x24573;
+        }
+        this.regR3 = sel === 3 ? 1 : 0;
+        // 0x2018F/0x20190: the value goes to `I6 - 0x14` sign-extended from its low half; 0x20191
+        // stores the third word at `I6 - 0x15`.
+        this.dm.set(I6 - 0x14, sext16(w1));
+        this.dm.set(I6 - 0x15, w2 >>> 0);
+        // 0x20199/0x2019A: the selected pair at `I7 - 9`/`I7 - 8`.
+        this.dm.set(I7 - 9, this.regR1);
+        this.dm.set(I7 - 8, r2 >>> 0);
+        // 0x201A0/0x201A1, the jump's two delay slots: `FEXT R12 BY 0:3` twice.
+        this.dm.set(I7 - 0x0b, w0 & 7);
+        this.dm.set(I7 - 0x0a, w0 & 7);
+        this.trace[this.trace.length - 1].record = { sel, pair: [this.regR1, r2 >>> 0] };
+        index = w2;
+        continue;
+      }
+      if (handler === 0x201a2) {
+        // 0x201A2-0x201BB: two words - the packed word (`R12`) and the next index (`R0`, moved to
+        // `I0` at 0x201A4).
+        const w0 = read();
+        const w1 = read();
+        // 0x201A3/0x201A5: bit 3 breaks to the stores; when it is clear, `0x201A8`/`0x201A9`
+        // overwrite `0x201A6`/`0x201A7`, so the pair that survives is 0x2466D/0x24727. When bit 3
+        // is set nothing is loaded and `R1`/`R3` are whatever record 8 left.
+        if (((w0 >> 3) & 1) === 0) {
+          this.regR1 = 0x2466d;
+          this.regR3 = 0x24727;
+        }
+        // 0x201AF-0x201B8: `DM(-0x07, I7) = R7`, `DM(-0x06, I7) = R2` (bits 2..0, `FEXT R12 BY 0:3`),
+        // `DM(0x0E, I7) = R6`, `DM(-0x05, I7) = R1`, `DM(-0x04, I7) = R3`, `DM(-0x03, I7) = R14`
+        // (loaded from `DM(0x04, I6)` at 0x201B5). R6 and R7 come from the float paths this port
+        // does not model, so those two slots get 0 - not known, not measured.
+        this.dm.set(I7 - 7, 0);
+        this.dm.set(I7 - 6, w0 & 7);
+        this.dm.set(I7 + 0x0e, 0);
+        this.dm.set(I7 - 5, this.regR1);
+        this.dm.set(I7 - 4, this.regR3);
+        this.dm.set(I7 - 3, this.dm.get(I6 + 4) >>> 0);
+        index = w1;
+        continue;
+      }
       if (handler === 0x2010f) {
         // 0x2010F-0x20117: three 32-bit values, a 16-bit one, the next index.
         const w0 = read();
@@ -320,6 +457,31 @@ export class SharcApp {
         this.setReg(VOODOO_REG_BASE + 0x49, 0);
         this.setReg(VOODOO_REG_BASE + 0x4c, 0);
         this.setReg(VOODOO_REG_BASE + 0x44, p4);
+        continue;
+      }
+      if (REG_RECORDS.has(handler)) {
+        // 0x20784-0x207AC and 0x207D8: a 32-bit value built high-half-first (`R1 = R1 OR LSHIFT R0
+        // BY 16`), then the next index (`I0 = R0`); each handler waits on `IRPTL` bit 17
+        // (`BIT TEST IRPTL 0x00020000`) before its store, which has no model here because this
+        // port runs no interrupt the pointer could be waiting for. 0x3B (0x207AC) reads the value
+        // as one whole word instead: `R1 = DM(I4, M1)` with no high-half composition.
+        const w0 = read();
+        const w1 = read();
+        const value = handler === 0x207ac ? w0 : (((w0 << 16) | w1) >>> 0);
+        const next = handler === 0x207ac ? w1 : read();
+        this.setReg(VOODOO_REG_BASE + REG_RECORDS.get(handler), value);
+        index = next;
+        continue;
+      }
+      if (VRAM_RECORDS.has(handler)) {
+        // 0x2098E-0x20997 and 0x20998-0x209A1: the same three words as the register records, but
+        // the delay-slot store lands in the packet buffers at `0x24802C2`/`0x24804C2` (0x20996,
+        // 0x209A0). 0x2099B also clears R2, which nothing this port models reads.
+        const w0 = read();
+        const w1 = read();
+        const w2 = read();
+        this.vram.set(VRAM_BASE + VRAM_RECORDS.get(handler), (((w0 << 16) | w1) >>> 0));
+        index = w2;
         continue;
       }
       if (handler === 0x207f6) {
@@ -384,7 +546,7 @@ export class SharcApp {
 
   /** 0x200AA-0x200D5: the idle handler. `DM(0x407FF2) = 0xEEE0`, the sync helper, eight words
    *  from `0x2480053` into `0x400012` and the status word into `0x400010`, then `RTI (DB)`. */
-  finish(i4) {
+  finish(i4, walkRecords = this.records) {
     this.dm.set(0x407ff2, 0xeee0);
     this.dm.set(0x400010, this.status);
     for (let i = 0; i < 8; i += 1) {
@@ -392,8 +554,9 @@ export class SharcApp {
     }
     this.endHandler();
     this.lastEnd = i4;
+    this.lastWalkRecords = walkRecords;
     return {
-      records: this.records,
+      records: walkRecords,
       tileRecords: this.tileRecords,
       pixelsCopied: this.pixelsCopied,
       regWrites: this.regWrites,

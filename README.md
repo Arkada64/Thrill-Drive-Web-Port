@@ -39,8 +39,10 @@ machine's, not constructed. `node engine/m0.mjs --ready` releases the poll at `0
 **Working.** The full boot chain to the main loop at `0x800022B4`, and the loop itself with the board's
 per-frame interrupt (`M0_AFTER=<n>`, see *Running the main loop* below). The guest's CG send after
 entering it completes, since the mailbox answer is now the ported SHARC end handler's byte, so the frame
-handler commits a list every frame and the ported walk consumes it: 113 walks, 518 records, 79 tile
-records and 98,368 pixels (*The mailbox byte is now the SHARC's own* below). Not yet: a display script.
+handler commits a list every frame and the ported walk consumes it: 113 walks, 543 records, 79 tile
+records and 98,368 pixels (*The mailbox byte is now the SHARC's own* below). The 2D init's own list now
+walks to its index-0 terminator - 30 records, ending at `0x40005C` - where it used to stop at record
+`0x8` (*§70.8* in `tools/ghidra/boot-handshake.md`). Not yet: a display script.
 The arm routine at `0x8007E2CC` runs once and installs nothing, so `0x803E5E2C` is untouched and the
 lists carry the producer's own prefix and tile records rather than a script's.
 
@@ -156,7 +158,7 @@ loop at `0x800022B4` - 335,311,086 steps and 219 interrupts.
 walk end - with its parity seeded to the tag's bit 7 when the loader hands over. That keeps the
 compare at `0x8000208C` zero, so the frame handler falls through to `0x80009050` and commits a list
 every frame (the fourth hit's `lr` is `0x80002094`), and the walk at `0x8000907C` runs it:
-`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init` now reports `113 walk(s), 518 records,
+`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init` now reports `113 walk(s), 543 records,
 79 tile records, 98368 pixels`: the guest commits a list every frame, the walk consumes it and the tile
 records reach the VRAM model. Getting there took two fixes. Records 4-7 came from the dispatch table
 `probe231` dumped and from the handler code itself (`boot-handshake.md` §70.6), so the init's chain
@@ -166,9 +168,10 @@ handler toggled the SHARC's `ustat1` without the host receiving the byte, which 
 mailbox and left the guest spinning in the frame writer's agreement loop (`§70.7`). Walks and commits
 are now 1:1 and no commit starts with the byte and the tag out of step. The display script is still
 empty (`base 0`, `armed set 0`): the arm routine at `0x8007E2CC` is reached once and installs nothing,
-so `0x803E5E2C` is untouched and the lists carry the producer's own prefix and tile records. A walk
-that comes round to the init's list still stops at record `0x8` (`0x400015`), which is a per-walk stop
-now, not the run's.
+so `0x803E5E2C` is untouched and the lists carry the producer's own prefix and tile records. The 2D
+init's list is walked whole (records `0x08`, `0x09`, `0x37`-`0x41`, `0x4E`, `0x4F` came from the same
+dispatch table, `§70.8`): 30 dispatches, ending at `0x40005C`. The frame lists are the ones that still
+stop - against `0x5F`/`0x61`/`0x62`, a different list whose handlers are not ported.
 
 **The exchange, measured over the whole run.**
 `probe195` taps lane 0, lane 3 and the shadow separately across the init; `probe196` keeps the lane taps

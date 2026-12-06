@@ -6831,7 +6831,8 @@ per walk than §70.5's 18. What record 8 (`0x2018A`) does is not ported: it read
 (`0x400016`-`0x400018` = `0009 0000 0009`), selects a pointer pair from four constants
 (`0x24266`/`0x245C1`, `0x24235`/`0x24573`, `0x242A7`) out of bits 3-4 of the first, and takes the next
 index from the third, which here is `0x9`. The rest of the list is `003f 0003 46f9 0037 ... 003a ...`
-`003b`, so finishing it means records `0x08`, `0x09`, `0x3f`, `0x37`-`0x3b`.
+`003b`, so finishing it means records `0x08`, `0x09`, `0x3f`, `0x37`-`0x3b`. (§70.8 ports those and the
+six records the tail turned out to need after them; the list no longer stops at `0x8`.)
 
 Checks: `verify-frame`, `verify-console`, `compare-frame` and `dsp-check` all exit 0.
 
@@ -6897,3 +6898,113 @@ The boot is unchanged: `0x800022B4` in 335,311,086 steps, 219 interrupts, `[0x80
 still abort at record `0x08` when the init's list comes round again (`first error: sharc: index 0x8 at
 0x400015`), which is now a per-walk stop rather than the run's stop. Checks: `verify-frame`,
 `verify-console`, `compare-frame` and `dsp-check` all exit 0.
+
+## 70.8 The init list's tail: records 8, 9, `0x37`-`0x41`, `0x4E`, `0x4F`
+
+The stop at `0x400015` was a porting gap, not a wall: §70.6 had only labels for what record 8 does, and
+every record after it was unported, so the walk could not be followed by guessing lengths - one wrong
+word count desynchronises every index after it. So the list itself was read out first.
+
+### The list, word by word
+
+`M0_DSPDUMP` printed the first `0x30` words of the bank at the first commit; the window is now `0x80`
+(`engine/bus.js`), which covers this list whole. Measured, bank 1, at the 2D init's commit, 16 words per
+row, word `i` at `0x400000 + i`:
+
+```
+0x400000: 0003 0100 00c0 0100 00c0 fe45 fe45 0005 0002 0004 ffff ffe0 ffff 8064 0006 0000
+0x400010: 0000 7fff 0007 0080 0080 0008 0009 0000 0009 1809 003f 0003 46f9 0037 0000 0000
+0x400020: 0038 0000 0000 003f 0003 46fb 0039 0000 0000 003a 0c00 6e11 003a 0e42 6e11 003b
+0x400030: 0000 003c 0000 0000 003e 0000 000e 003e 0000 000e 003f 0003 46fb 003f 0003 46fb
+0x400040: 0041 0000 0000 003f 0003 467b 0040 0000 0000 004e 0000 0000 004f 0000 0000 003e
+0x400050: 0000 000e 003e 0000 511e 003a 0e42 0011 003a 0c00 0035 0000 0000 ... (zeros to 0x407FFF)
+```
+
+Reading each index and then the record's own words gives the chain the engine now walks:
+
+```
+3 5 4 6 7 8 9 3f 37 38 3f 39 3a 3a 3b 3c 3e 3e 3f 3f 41 3f 40 4e 4f 3e 3e 3a 3a 0
+```
+
+which is **30 dispatches**: 29 records and the index-0 terminator, ending with the pointer at
+`0x40005C`. Before this change the same walk stopped after 22 records at `0x400015`.
+
+### What the seven new handlers turned out to be
+
+The dispatch entries are from probe231's table (`tools/mame0289/dumps/p231-f06xx.txt`, entry `i` at
+`0x28283 + i`): `#0x08` = `0x0002018A`, `#0x09` = `0x000201A2`, `#0x37`-`#0x3B` = `0x00020784`,
+`0x0002078E`, `0x00020798`, `0x000207A2`, `0x000207AC`, and `#0x3F` = `0x000207D8`. Reading the tail of
+the list also required `#0x3C` (`0x000207B5`), `#0x3E` (`0x000207CE`), `#0x40` (`0x000207E2`), `#0x41`
+(`0x000207EC`), `#0x4E` (`0x0002098E`) and `#0x4F` (`0x00020998`), which are the same shape as `0x3F`
+and are ported with it.
+
+| index | at | words | what it does |
+|---|---|---|---|
+| `0x08` | `0x2018A`-`0x201A1` | 3 | `R12 = w0`, `R11 = w1`, `R0 = w2` (the next index). `R3 = FEXT R12 BY 3:2` (bits 4..3) walks a three-step compare cascade: 0 keeps `R1 = DM(0x05, I6)` and `R2 = 2 * FEXT R12 BY 5:11 (SE)`; 1 loads `0x24266`/`0x245C1`; 2 and 3 fall through to `0x20198`'s `R1 = 0x242A7`, which overwrites `0x20196`'s `0x24235`, leaving `0x24573` as the second word. Stores: `I6 - 0x14` = `w1` sign-extended, `I6 - 0x15` = `w2`, `I7 - 9`/`I7 - 8` = the pair, and `I7 - 0x0B`/`I7 - 0x0A` = `FEXT R12 BY 0:3` in the two delay slots |
+| `0x09` | `0x201A2`-`0x201BB` | 2 | `R12 = w0`, `R0 = w1` (next index). Bit 3 breaks to the stores; when it is clear `0x201A8`/`0x201A9` overwrite `0x201A6`/`0x201A7`, so the pair that survives is `0x2466D`/`0x24727`; when it is set nothing is loaded and `R1`/`R3` are record 8's. Stores: `I7 - 7` = `R7`, `I7 - 6` = `FEXT 0:3`, `I7 + 0x0E` = `R6`, `I7 - 5` = `R1`, `I7 - 4` = `R3`, `I7 - 3` = `DM(0x04, I6)` |
+| `0x37`-`0x3A` | `0x20784`-`0x207AB` | 3 | `R1 = R1 OR LSHIFT R0 BY 16` over the two halves, next index `w2`; `BIT TEST IRPTL 0x00020000` then the delay-slot store to `0x2400051`, `0x2400052`, `0x240004D`, `0x2400041` |
+| `0x3B` | `0x207AC`-`0x207B2` | 2 | the value is one whole word (`R1 = DM(I4, M1)`, no high-half composition), the next index is `w1`; `0x2400042` |
+| `0x3C`, `0x3E`, `0x3F`, `0x40`, `0x41` | `0x207B5`, `0x207CE`, `0x207D8`, `0x207E2`, `0x207EC` | 3 | the `0x37` shape: `0x240004B`, `0x2400043`, `0x2400044`, `0x240004C`, `0x2400050` |
+| `0x4E`, `0x4F` | `0x2098E`, `0x20998` | 3 | the same value into the VRAM packet buffers: `0x24802C2` and `0x24804C2` |
+
+Two details are worth recording because they are easy to read the wrong way round:
+
+- `0x20198` has no branch after it, so selectors 2 and 3 of record 8 leave the *same* pair
+  (`0x242A7`/`0x24573`); the third pair `0x20196`'s `0x24235` would have formed never survives. The
+  cascade's `ELSE R3 = R3 - 1` also runs once per comparison, so `R3` is 1 at the end only for
+  selector 3 and 0 for the other three - which is what record 9 reads back when its bit 3 is set.
+- `0x3B` is the only record in this run of table entries that does not compose its value from two
+  halves: `0x207AC` reads `R1 = DM(I4, M1)` and `R0 = DM(I4, M1)`, so it is two words, not three. The
+  init's `3b 0000 003c` is exactly that.
+
+### Measured on the list
+
+Walking the dumped words through `SharcApp.walk` (same code the boot runs) consumes 30 records, ends at
+`0x40005C` with no unported index, and leaves:
+
+| register | value | from |
+|---|---|---|
+| `0x2400041` | `0x0C000035` | the last `0x3A` (the earlier `0x0C006E11`/`0x0E426E11` are overwritten, and `0x0E420011` from `0x400055`) |
+| `0x2400042` | `0` | `0x3B` |
+| `0x2400043` | `0x0000511E` | the last `0x3E` |
+| `0x2400044` | `0x0003467B` | the fifth `0x3F`; the four before it wrote `0x000346F9`, then `0x000346FB` three times |
+| `0x2400046` / `0x2400047` | `0x02000000` / `0x01800000` | record 3, as §68.3 inferred them |
+| `0x240004B`, `0x240004C`, `0x240004D`, `0x2400050`, `0x2400051`, `0x2400052` | `0` | the records whose list words are zero |
+
+No VRAM word is non-zero: `0x4E`/`0x4F` carry `0000 0000`, so the two packet-buffer writes are zeroes,
+not tile data. In data memory the two ported records land where the disassembly puts them:
+`0x28217 = 0x24266`, `0x28218 = 0x245C1` (record 8's pair at `I7 - 9`/`-8`), `0x28215`/`0x28216` = 1
+(its bits 2..0), `0x2824E = 9`, `0x2824F = 0` (`I6 - 0x15`/`-0x14`), and record 9's `I7 - 5` = `0x24266`
+with `I7 - 4` = 0: bit 3 of its `0x1809` is set, so it stores the pair record 8 left under the
+cascade's final `R3`.
+
+This port keeps no float file, so `F0`/`F11`/`F12`/`F16` scaling in records 8 and 9 is not modelled;
+the packet length, the next index and every data-memory store are. `R6` and `R7` (record 9's
+`0x201AF`/`0x201B3`) are only ever loaded by those float paths, so the two slots they are stored to
+carry 0 - not known, not measured - and nothing else in the port reads them.
+
+### What the boot does with it
+
+`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init`:
+
+| | §70.7 | now |
+|---|---|---|
+| walks / commits | 113 / 113 | **113 / 113** |
+| records, all walks | 518 | **543** |
+| the init's own walk | 22, stopped at `0x8` | **30, ends** |
+| first abort | `index 0x8 at 0x400015` | `index 0x5f at 0x400010` (a frame list) |
+| boot | `0x800022B4`, 335,311,086 steps, 219 interrupts, `0xDA` | unchanged |
+| display script | base 0, armed set 0 | unchanged |
+
+The 25 extra records over §70.7's 518 are the init walk's 8 plus the per-frame walks reaching their own
+unported index later, and the boot itself is byte-for-byte where §70.7 left it: the 2D init's list completing does not by itself give the frame
+producer a display script. The frame lists now abort on `0x5f`/`0x61`/`0x62` (`0x20784`'s neighbours
+are not the prefix: `2@400000 3@400001 1@400008` then `5f@400010`), which is a different list and a
+different set of handlers - `0x62` is already in the table as `0x20CBF` and is still not ported.
+
+`M0_DSPLOG` grew the two things this took: each walk now prints how many records it consumed, and an
+aborted walk prints the records it did get through as `index@address`, which is what showed that the
+old 3-record aborts were the same desynchronised pointer and that the 15-record walk was the init's own
+list. Checks: `verify-frame`, `verify-console`, `compare-frame` and `dsp-check` all exit 0, and
+`dsp-check`'s frame-list walk is unchanged at 12 records / 8 tiles / 24,576 pixels (its dump carries
+no record 8).

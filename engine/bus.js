@@ -209,7 +209,7 @@ export class Bus {
     if (process.env.M0_DSPDUMP && !this.dspDumped) {
       this.dspDumped = true;
       const w = [];
-      for (let i = 0; i < 0x30; i += 1) w.push(((view[i * 2] << 8) | view[i * 2 + 1]).toString(16).padStart(4, '0'));
+      for (let i = 0; i < 0x80; i += 1) w.push(((view[i * 2] << 8) | view[i * 2 + 1]).toString(16).padStart(4, '0'));
       console.log(`[m0] frame list at bank ${this.cgSharedBank}: ${w.join(' ')}`);
     }
     const before = this.cgSharcByte & 0xff;
@@ -240,17 +240,24 @@ export class Bus {
       // handler for, and the list ends in the same end handler. Without the post the byte would fall
       // a toggle behind the tag and every later frame's compare would fail.
       this.cgSharcByte = this.sharc.endHandler() & 0xff;
-      if (process.env.M0_DSPLOG) this.logWalk('commit (aborted)', before, tagBefore);
+      if (process.env.M0_DSPLOG) {
+        // Which records that walk did get through, in the order it walked them: an abort is only
+        // diagnosable against the packet words the records claim to be.
+        const walked = this.sharc.lastWalkRecords ? this.sharc.trace.slice(-this.sharc.lastWalkRecords) : [];
+        const chain = walked.map((t) => `${t.index.toString(16)}@${t.at.toString(16)}`).join(' ') || 'none';
+        this.logWalk('commit (aborted)', before, tagBefore, `${err.message}; walked ${chain}`);
+      }
     }
   }
 
   /** `M0_DSPLOG`: which path walked the list, and the byte against the tag at that moment. The
    *  frame producer's agreement loop (`0x8007E950`) only exits when they match, so a walk that
    *  advances one and not the other is visible here first. */
-  logWalk(src, before, tagBefore) {
+  logWalk(src, before, tagBefore, note) {
     console.log(
-      `[m0] walk ${src}: byte 0x${before.toString(16)} -> 0x${(this.cgSharcByte & 0xff).toString(16)},` +
-      ` tag 0x${(tagBefore ?? 0).toString(16)} -> 0x${(this.cgTagByte() & 0xff).toString(16)}`,
+      `[m0] walk ${src}: ${this.sharc.lastWalkRecords} record(s), byte 0x${before.toString(16)} -> 0x${(this.cgSharcByte & 0xff).toString(16)},` +
+      ` tag 0x${(tagBefore ?? 0).toString(16)} -> 0x${(this.cgTagByte() & 0xff).toString(16)}` +
+      (note ? `\n[m0]   ${note}` : ''),
     );
   }
 
