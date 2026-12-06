@@ -19,7 +19,10 @@
  *               DSP's constant 0x80 status, lane 2 zero, lane 3 a mailbox with the host's byte on one
  *               side and the DSP's on the other. Lane 1 is a measured constant; lane 3's DSP side is
  *               modelled from the board's own program (probe199's dump of 0x20086-0x20095), not from
- *               the lane taps, which never report a sub-dword store into this dword handler
+ *               the lane taps, which never report a sub-dword store into this dword handler. The
+ *               0x0E/0x0F commands through that mailbox reach the board's parameter window at
+ *               0x03500000, which is not on this bus at all: `cgParam` holds it and the lane-3 handler
+ *               answers from it (probe205-210, README)
  *   0x7A000000  Voodoo aperture — not modelled; dropped and counted
  *
  * Anything unmapped reads 0 and drops writes, but every dropped access is counted by page so a run
@@ -73,6 +76,20 @@ export class Bus {
     // the shadow the caller toggled to. Both are the guest's shadow, and every loop exchange carries it
     // in the byte it writes, so the model follows it there instead of inventing a phase of its own.
     this.cgShadow = 0x80;
+    // The board's parameter window behind the 0x0E/0x0F commands: the SHARC data space at
+    // 0x03500000-0x035000FF that 0x80003E34's self-test addresses (probe205-210). Measured, at every
+    // frame boundary: the word at 0x03500000 reads 0x0001121A and 0x03500002 reads 0x04000000 from
+    // frame 490 on (all zero before), those two being exactly what the test's first two checks
+    // demand. One address is one 32-bit word, and a 0x0F write stores only the byte lane its address
+    // selects (`addr & 3`, taken from the same lane of the value); that is what the measured
+    // read-backs show at frame 500, when the test's loop has written `r28 << 24` to 0x03500004 and
+    // `r28` to 0x0350000F with r28 = 0xE2: the window reads 0xE2000000 at the first address and
+    // 0x000000E2 at the second (probe209). The first address's own initial byte is 0x00, which is why
+    // the test's write of 0 to 0x03500000 leaves it reading 0x0001121A - the lane it writes is
+    // already zero, not a write-protected register.
+    this.cgParam = new Uint32Array(0x100);
+    this.cgParam[0x00] = 0x0001121a; // 0x03500000
+    this.cgParam[0x02] = 0x04000000; // 0x03500002
     this.unmappedReads = new Map();
     this.unmappedWrites = new Map();
     this.reads7d00 = 0;
@@ -97,6 +114,22 @@ export class Bus {
   note(map, addr) {
     const page = addr >>> 12;
     map.set(page, (map.get(page) || 0) + 1);
+  }
+
+  // The 0x0E/0x0F parameter window (see cgParam). 0x8000614C leaves the address in the block's first
+  // two halfwords (0x8000617C/0x80006180: `sth addr >> 16` then `sth addr`) and the value in the next
+  // two (0x80006188/0x8000618C: `sth value >> 16` then `sth value`); 0x800061EC leaves only the
+  // address and reads its answer back from those two, packing `(w6 << 16) | w4` at 0x800062A4 -
+  // which is why an answer of `w` is placed as `w & 0xFFFF` in the low pair and `w >>> 16` in the high.
+  cgParamRead(addr) {
+    return this.cgParam[addr & 0xff];
+  }
+
+  cgParamWrite(addr, value) {
+    const i = addr & 0xff;
+    const shift = 8 * (3 - (addr & 3)); // the addressed lane, in the word's big-endian byte order
+    const byte = (value >>> shift) & 0xff;
+    this.cgParam[i] = ((this.cgParam[i] & ~(0xff << shift)) | (byte << shift)) >>> 0;
   }
 
   // The sum the host takes at 0x80006390 and the CG program takes at 0x20096: 0x1500 halfwords of
@@ -390,6 +423,18 @@ export class Bus {
           // 0x8000466C requires of it, and its caller toggled the shadow before sending
           this.cgShadow ^= 0x80;
           data = this.cgShadow;
+          // The two parameter commands carry a word through the block (see cgParamRead): 0x0F stores
+          // it in the window, 0x0E puts the window's word where 0x800061EC packs its answer from.
+          if (arg === 0x0f) {
+            const addr = (this.shared[0] << 24) | (this.shared[1] << 16) | (this.shared[2] << 8) | this.shared[3];
+            const value = (this.shared[4] << 24) | (this.shared[5] << 16) | (this.shared[6] << 8) | this.shared[7];
+            this.cgParamWrite(addr >>> 0, value >>> 0);
+          } else if (arg === 0x0e) {
+            const addr = (this.shared[0] << 24) | (this.shared[1] << 16) | (this.shared[2] << 8) | this.shared[3];
+            const w = this.cgParamRead(addr >>> 0);
+            this.shared[4] = (w & 0xffff) >>> 8; this.shared[5] = w & 0xff;
+            this.shared[6] = w >>> 24; this.shared[7] = (w >>> 16) & 0xff;
+          }
         }
         this.cgLane3 = data & 0xff;
         return;

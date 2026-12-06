@@ -273,12 +273,28 @@ checks are: write `0` to `0x03500000` (`0x80003F34`), read `0x03500000` and requ
 now modelled:
 `0x8000466C` needs `byte & 0x7F == 0` after the matching bit 7, so once the loop has left `0x20086` and
 sent its checksum, `engine/bus.js` returns the idle status byte `probe197` measured (`0x00`/`0x80`) instead
-of continuing the exchange index. What it cannot answer is the DSP's memory window itself - nothing in the
-engine holds the board's parameter values - so the read-back is zero, the test reports 1, `0x80005A38`
-turns that into 5, and `0x8000A998` takes its fatal path: the LED blink at `0x8000A9D4` and the `b` at
-`0x8000A9AC` where the run now ends. `0x800022B4` is therefore still **not** reached, and what stands in
-the way is the parameter window, not the mailbox or the block sum. Nothing was tuned to make either the
-comparison or the test pass.
+of continuing the exchange index. The window itself is modelled too, from `probe205`-`probe210`:
+`engine/bus.js` holds a 0x100-word array based at `0x03500000`, seeded with the two words the first two
+checks read and nothing else; a `0x0E` read copies the addressed word into the block (`w & 0xFFFF` to
+`0x78000004`, `w >>> 16` to `0x78000006`, the halves `0x800061EC` packs its answer from at `0x800062A4`),
+and a `0x0F` write stores one byte - the lane its address selects (`addr & 3`), taken from the same lane of
+the value. That last rule is what the measured read-backs show: at frame 500 the test's loop has written
+`r28 << 24` to `0x03500004` and `r28` to `0x0350000F` with `r28 = 0xE2`, and the window reads `0xE2000000` at
+the first address and `0x000000E2` at the second. It also explains the first check's write of `0` to
+`0x03500000`: the lane it writes is the word's top byte, which is already `0`, so the word still reads
+`0x0001121A` without any write protection. With that the self-test returns 0 - `0x80003E34` reaches its
+`blr` at `0x800040C0` with `r3 = 0`, after the 0x100-step pattern loop - and the run gets one step further.
+
+The run now stops in the upload `0x800038CC` performs, called from `0x80005A40`: the fourth of its five
+descriptor groups hands `0x12480084`, `0x8000183F`, `0x6C400340`, `0` to the table runner at `0x80002F30`,
+where the top nibble of each word is the opcode. Opcode 8 runs `0x80002DF4`, which writes `0` to parameter
+address `0x02480048` and then polls the word at `0x02480000` two hundred times before returning
+`0x20000000`; the runner ORs in the descriptor's index (`or r3,r3,r24` at `0x80003024`), so the code is
+`0x20000001`, and `0x80005A44` turns any nonzero into 7 and `0x8000A998` takes its fatal path. `0x02480000`
+lies outside the measured window - `probe209` scanned `0x034FFF00`-`0x035000FF` only - so the engine reads
+zero there and times out. `0x800022B4` is therefore still **not** reached, and what stands in the way is now
+that status word, not the mailbox, the block sum or the parameter window. Nothing was tuned to make any of
+these comparisons pass.
 
 What that window holds is measured (`probe205`-`probe210`). The addresses the test passes are the SHARC's
 own data space: `:dsp1.spaces["data"]` reads `0x03500000` = `0x0001121A` (words `0x121A`, `0x0001`) and
