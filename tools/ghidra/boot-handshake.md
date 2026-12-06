@@ -7181,9 +7181,21 @@ fewer in the body. The first port used `w1/2 - 1` passes and landed two words la
 `0x40004D`, the length word of the next record), which is how the second decrement was found.
 
 Neither transfer is modelled: the engine has no channel 6, so the blit windows `0x01400000`/`0x01400200`
-are unread (the `0x5F`/`0x60` window reads are 0) and untouched (the copy loops are not run). The
-handler's own `DM(0x1C)`/`0x40`/`0x42`/`0x45`/`0x47` stores are made, and `SharcApp` counts the records
-and their payload words instead of moving them.
+are unread (the `0x5F`/`0x60` window reads are 0) and untouched (the copy loops are not run). The port
+counts the records and their payload words instead of moving them, and it makes some of the handlers'
+own stores but not all of them. Exactly which, so the code and this section agree:
+
+| handler | store | made? |
+|---|---|---|
+| `0x61` | `DM(I7 - 0x15) = R0` (`0x20CA2`, the fill's `w0 + 1`) | **made** |
+| `0x61` | `DM(0x1C) = 0` (`0x20CB0`), `DM(0x45) = I4` (`0x20CB1`), `DM(0x47) = R12` (`0x20CB3`, `w1 - 2`), `DM(0x42) = R13` (`0x20CB4`, `w1/2 - 1`), `DM(0x1C) = 0x341` (`0x20CB6`) | **made** |
+| `0x61` | `DM(0x40) = I1` (`0x20CB2`) | **dropped**: `I1` is set at `0x20CA8` from `R1 = DM(M4, I1)` (`0x20CA3`), a pointer fetched out of data memory through `I1` and `M4`, and this port models neither register. Writing 0 there would be a made-up value, so nothing is written. Nothing in the walk reads `0x40`, so the record is unaffected. |
+| `0x61` | `DM(I1, M1) = R3` (`0x20CAA`, `0x20CAB`) | **dropped** - a blit-window store. |
+| `0x62` | `DM(I7 - 0x14) = R0` (`0x20CC9`, `w0 + 1`) and `DM(I7 - 0x16) = MAX(R14, R1)` (`0x20CE0`, the composed last pair against the slot's own previous value; the ALU's `MAX` is taken as signed) | **made** |
+| `0x62` | `DM(I1, 0x01) = R14` (`0x20CC8`, the fill), `DM(I1, M1) = R3` (`0x20CD2`), `DM(I1, M1) = R7` (`0x20CD3`), `DM(I1, M1) = R3` / `DM(I1, M2) = R1` (`0x20CD7`, `0x20CD8`) and `DM(I1 - 1) = 0` (`0x20CDD`) | **dropped** - blit-window stores. |
+
+`0x5F`/`0x60` make both of theirs (`I7 - 0x17`/`-0x16` and `I7 - 0x15`/`-0x14`); the first of each pair
+is the window read, so it lands as 0.
 
 ### What the frame lists consume now
 

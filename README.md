@@ -179,7 +179,9 @@ is walked whole (records `0x08`, `0x09`, `0x37`-`0x41`, `0x4E`, `0x4F` came from
 dispatch table, `§70.8`): 30 dispatches, ending at `0x40005C`. The frame lists walk to their terminator
 too, now that `0x5F`/`0x60` and the channel-6 blits `0x61`/`0x62` are ported (`§70.10`): 102 of the 112
 frame walks are the 4-record prefix plus a blit, the largest is 83 records (the prefix plus the 79 the
-display script's streamer emits), and the channel-6 transfer itself is counted rather than modelled.
+display script's streamer emits), and the channel-6 transfer itself is counted rather than modelled - so
+its blit-window stores are dropped, and with them `0x61`'s `DM(0x40) = I1`, because `I1` is a pointer the
+port does not fetch (`§70.10` lists every store made and every one dropped).
 
 **The exchange, measured over the whole run.**
 `probe195` taps lane 0, lane 3 and the shadow separately across the init; `probe196` keeps the lane taps

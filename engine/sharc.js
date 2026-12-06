@@ -546,14 +546,24 @@ export class SharcApp {
           // is `w1 - 4` words and the next index is `w1 + 3` words from this record's index word.
           read(); // w2, the index into the 0x282EF data block
           read(); // w3
-          read(); // w4
-          read(); // w5
+          const w4 = read();
+          const w5 = read();
+          // 0x20CD2 composes the first pair high-half-first; each pass of 0x20CD5-0x20CD7 composes the
+          // next one the same way, so `last` is what `R1` holds when the loop falls out.
+          let last = (((w4 << 16) | w5) >>> 0);
           for (let k = 0; k < (w1 >> 1) - 2; k += 1) {
-            read();
-            read();
+            const hi = read();
+            const lo = read();
+            last = (((hi << 16) | lo) >>> 0);
           }
           // 0x20CC9: the fill loop's `R0 = R0 + 1` per pass leaves `w0 + 1` in the shared slot.
           this.dm.set(I7 - edge, (w0 + 1) >>> 0);
+          // 0x20CDF/0x20CE0: `R14 = MAX(R14, R1)` (the ALU's signed max, taken here as signed because
+          // both operands are addresses) stored back at `I7 - 0x16`, which 0x20CC2 reloads on the next
+          // `0x62` record.
+          const prev = (this.dm.get(I7 - (edge + 2)) >>> 0) | 0;
+          const cand = last | 0;
+          this.dm.set(I7 - (edge + 2), (prev > cand ? prev : cand) >>> 0);
         } else {
           read(); // w2, the index into the 0x282EF data block
           read(); // w3
