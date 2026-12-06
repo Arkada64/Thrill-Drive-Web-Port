@@ -564,9 +564,14 @@ export class Bus {
           // The application does not decode the host's byte (probe230, boot-handshake.md §70.2): in its
           // era nothing writes `m_dsp_comm_sharc` but the walk's own USTAT1 stores - `0x200AA`'s
           // `BIT SET USTAT1 0x40` and `0x200D4`/`0x200D5`'s toggle-then-store. Bits 0-6 of the answer are
-          // therefore USTAT1's, bit 6 included; bit 7 is taken from the guest's own tag because the wait
-          // at `0x800065B0` compares bits 6-7 of this byte with `[CH+0x24]`, which the walk does not
-          // write and which stays `0x80` on a boot with no list to consume (§70.4).
+          // therefore USTAT1's, bit 6 included.
+          // Bit 7 is taken from the guest's own tag, which is a choice this boot cannot check (§70.4):
+          // with no display script no walk runs, `0x200D4` never toggles, and the guest's byte carries
+          // bit 7 clear, so the answer is `0x0C` whichever source supplies that bit. A run that completes
+          // a walk is what would tell the two apart; until one is measured, the walk's `0xCC`/`0x4C` is
+          // only the port's prediction from those stores.
+          // Not by the wait at `0x800065B0`: it does compare bits 6-7 of this byte with `[CH+0x24]`, but
+          // it is measured never to execute on this boot (§70.3), so it justifies nothing here.
           // The two parameter commands still carry a word through the block (see cgParamRead): 0x0F stores
           // it in the window, 0x0E puts the window's word where 0x800061EC packs its answer from.
           if (this.cgAppRunning) {
