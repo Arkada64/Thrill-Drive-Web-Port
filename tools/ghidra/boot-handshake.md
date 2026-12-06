@@ -5615,3 +5615,160 @@ records=128 captures=7 frames=6 roundtrip=896/896 positions=128/128 angles=set 1
 fixture=transcribed 128/128 zeros=896/896 slot34=128/128 slot38=128/128 moved=128/128
 origin=4072b/4e/2bf00 viewTriples=1/1/127/127/127/127/127 write=true rec=true`), `verify-console` exit
 0 (`MATCH`), `compare-frame` exit 0 (0 differing pixels).
+
+## 67. The application stage: entry points, shared-RAM reads and Voodoo writes
+
+Source: `dumps/p227-prog-2000.bin`, probe227's frame-2000 dump (40,514 non-zero of 65,536
+words over `0x20000`-`0x2FFFF`), disassembled with
+`unidasm -arch sharc -basepc 0x20000 -norawbytes`, and `tools/mame0289/dsp-map.py`, which
+walks control flow from the bootstrap entry, the 4-word vector slots and the code
+addresses in the dispatch table, then reports every instruction that touches one of the
+DSP's windows. Measured sizes: the table at `0x28283` has **512 entries, 282 in
+`0x20040`-`0x2FFFF`, 180 distinct handler starts**; the walk reaches **17,623 of 65,536
+words**, in **124 ranges of 8 or more words (17,493 words)**. The long straight runs at
+`0x25558`-`0x28005` decode as `??? (COMPUTE)` filler - the walk enters one of them through
+a table entry - and are not code; nothing below is taken from them.
+
+### 67.1 Entry points
+
+| address | what the dump shows |
+|---|---|
+| `0x20040` | the loader's jump target (§12). Startup: `MODE1 = 0x78`, `IRPTL = 0`, all 16 `L` registers cleared, `M0`-`M5` = 0,1,2,3,-1,-2, `M8 = 0`, `M9 = 1`, `MODE1 = 0x1000`, `I5 = 0x30`, `I6 = 0x28263`, `I7 = 0x28220`; the DAG setup repeats at `0x2005D`-`0x20077` and `MRF = MRB = 0` |
+| `0x20078`-`0x20083` | `MR0F = 0x283C8`, then DSP private RAM filled: 0x200 words of `0x29E0F` at `0x1400000`, then 0xE00 words of `0x01401000` at `0x1400200`, i.e. `0x1400000`-`0x1401FFF` |
+| `0x20084`-`0x20092` | clears `0x29DF0` (0x1F words) and `0x29BEC` (0x78 words), then rewrites three bootstrap words - `PM(0x20016)` <- `PM(0x20095)`, `PM(0x20017)` <- `PM(0x20096)`, `PM(0x2001C)` <- `PM(0x20097)` - and `RTI`. The application patches the loader that loaded it |
+| `0x200AA`-`0x29C..` | the 180 handler starts the dispatch table names |
+| `0x20093`-`0x20095` | toggles USTAT1 bit 7 (`BIT TOGGLE USTAT1 0x80`), stores USTAT1 to `0x3400000` and loops on `0x20092`: this is the mailbox byte the PPC's poll reads (§12), not a host write |
+| `0x20096`-`0x20098` | `RTI`, then `JUMP 0x20098`: posts `0x14` to `0x3400001` and raises `IRPTL` bit 17 |
+
+Eight of the 282 in-range table entries do not point at code: they land in the zeroed
+buffers at `0x29DF0`/`0x29E02`/`0x29E0B`, and one at `0x25558` (the filler block). Either
+those buffers receive generated code later, or not every entry is an address.
+
+### 67.2 The dispatcher
+
+Every handler ends with `I14 = DM(0x00028283, I0)` and `JUMP (M8, I14)` (the 13 such sites
+are listed by `dsp-map.py`). `I0` is taken from the packet just read out of shared RAM:
+`0x20815` does `I0 = I1` after filling `I1` from `0x2480200`/`0x2480400`, and `0x2081C`
+does `I0 = R14` where `R14` came from `DM(I4, M1)` at `0x2080B`. **Inference, not
+measured:** the dispatcher indexes the table with that value and jumps where it points, so
+the host selects the next step through the packet. What is not established is exactly
+which field of a 48-bit entry reaches the 32-bit `I14`.
+
+### 67.3 The synchronisation helper at `0x200D6`
+
+Called at the head of most handlers, and it is where the frame-level handshake lives:
+
+- `0x200D6`-`0x200D8` poll `DM(0x37)` bits 6-7 (`FEXT R7 BY 6:2`) until they are zero -
+  the channel-6 DMA status the same code arms at `0x20BEB`-`0x20BF0`;
+- it writes `0xEEE1`, `0xEEE2`, `0xEEE3`, `0xEEE4`, `0xEEE5` in turn to shared `0x407FF2`,
+  a marker sequence a host-side trace can see;
+- `0x200DB` waits for `IRPTL` bit 17 (`0x20000`);
+- `0x200DD`-`0x200E1` store `R1` (loaded as `DM(I6, M0)`, `I6 = 0x28263`) to BAR offset
+  `0x80048` five times;
+- `0x200E6`-`0x200EA` are five `IF FLAG0_IN` self-jumps: a wait on the `FLAG0` input pin;
+- `0x200ED`-`0x20106` post `0x34` to `0x3400001`, then poll BAR offset `0x80000` (the
+  Voodoo status register through the bridge's `^ 0x80000`) until
+  `(v & 0x0FFFF3BF) == 0x0FFFF03F`, five passes, saving the halves to shared
+  `0x407FF0`/`0x407FF1`; then post `0x14`, write `0xEEE5`, `RTS`.
+
+The mask and value are measured: bits 0-5 must all be set, bits 7-9 must be clear, and bit
+6, bit 10 and above are ignored - which is consistent with probe226 finding bit 10 to be
+the one that varies. What each of those status bits means is not established.
+
+### 67.4 Shared RAM (the host's `0x78000000`)
+
+**Reads** dominate: `I4 = 0x00400000` in the prologue and at `0x20098`, and the scan counts
+888 sites that touch shared RAM, nearly all of them packet reads as `DM(I4, M1)`
+(`M1 = 1`). The slices differ per handler: `0x2012A` reads
+16-bit halves and converts to float, `0x20162`/`0x20177`/`0x201BE`/`0x20262` assemble
+32-bit values from two halfwords, `0x2018A` splits a packed word by `FEXT R12 BY 3:2` and
+`BY 5:11`, and `0x20784`-`0x207F4` take one 32-bit value per register write.
+
+**Writes**, in the inner loop only: `0x200AA`'s routine packs four words read from BAR
+`0x80053` upward into `0x400012`-`0x40001F` and stores `R2` at `0x400010`; the same routine
+and the helper write the sentinels `0xEEE0`-`0xEEE6` to `0x407FF2` and the two halves of
+the status word to `0x407FF0`/`0x407FF1`; `0x20BCC`'s routine writes rows of VRAM into
+`0x404000`+ (`I1 = 0x00404000`, two stores per iteration, row stride `0x200`). `0x20BD5`,
+`0x20E1D` and `0x20E37` read `0x404000` back, so that area is a working buffer.
+
+### 67.5 The Voodoo aperture `0x2400000`-`0x27FFFFF`
+
+**Register writes, `0x2400000`-`0x247FFFF` (24 sites in the reached set, offsets
+0x41-0x59).** Every value is
+assembled from the packet (two halfwords into a 32-bit word) unless noted:
+
+| site | offset | value |
+|---|---|---|
+| `0x2011B` / `0x20121` | `0x44` | `R3` / `R4` |
+| `0x2011C` | `0x52` | `R1` |
+| `0x2011D`, `0x20120` | `0x4C` | `R2`, `R11` |
+| `0x2011E` | `0x49` | `R11` |
+| `0x20128` | `0x4A` | `R1` |
+| `0x2015D` / `0x20161` | `0x46` / `0x47` | `R0` |
+| `0x2078C` | `0x51` | `R1` |
+| `0x20796` | `0x52` | `R1` |
+| `0x207A0` | `0x4D` | `R1` |
+| `0x207AA` / `0x207B3` | `0x41` / `0x42` | `R1` |
+| `0x207BD` | `0x4B` | `R1` |
+| `0x207C6`, `0x207CD` | `0x58`, `0x59` | `R1` via `I1 = 0x02400058`, `M1 = 1` |
+| `0x207D6` | `0x43` | `R1` |
+| `0x207E0` | `0x44` | `R1` |
+| `0x207EA` | `0x4C` | `R1` |
+| `0x207F4` | `0x50` | `R1` |
+| `0x21EA9`, `0x21F21`, `0x21F93` | `0x52` | `R13` |
+
+**`0x2480000`-`0x24FFFFF` (128 sites).** The status poll is `0x200F1`-`0x20109` (mask and
+value in 67.3); `0x200DD` writes offset `0x80048`; `0x20801`-`0x20803`, `0x208C1`-`0x208C3`
+and `0x208F7`-`0x208F9` write `R11`/`R12`/`R13` to `DM(0xC0..0xC3, I1)` with
+`I1 = 0x02480200` or `0x02480400`, i.e. `0x24802C0`-`0x24802C3` or `0x24804C0`-`0x24804C3` -
+a three-word record in two buffers 0x200 apart. `0x209AC`-`0x209AF`, `0x20996`, `0x209A0`,
+`0x21D1A`-`0x21E2C` write `0x24802C0`/`0x24802C1`/`0x24802C2`/`0x24802C3`/`0x24804C2`
+directly; `0x20B28`, `0x20B61`, `0x20B7E`, `0x20BC5` write `0x248014C`; bases
+`0x2480200`/`0x2480400`/`0x24802C9`/`0x24802D5`/`0x24802CD`/`0x24804C9`/`0x24804D5`/
+`0x24804CD` are loaded at `0x207F6`-`0x2097F`, and the writes through them are
+`0x20977` `DM(I1, M1)`, `0x2098A` `DM(M6, I1)`, `0x20B93` `DM(I1, M0)`, `0x20BBB`
+`DM(I1, M4)`; `0x24A23`-`0x24A27` and `0x24ABD`-`0x24ABF` write `0x2480034`-`0x248003F`.
+Three more `0x2400052` writes exist in the image at `0x24A2F`, `0x24ACE` and `0x24AF2`,
+outside the reached set.
+
+**Framebuffer `0x2500000`+ (4 sites).** Bases only: `R10 = 0x02500000` at `0x208CC`,
+`R4 = 0x02500000` at `0x20B33`/`0x20B89`, `R7 = 0x02500000` at `0x20BD1`. Every access
+through them is indexed with a stride taken from the packet, so the rows are not statically
+fixed; `0x20BD1`-`0x20BDD` builds `R7 + packet fields` and copies with a row stride of
+`0x200` into shared `0x404000`.
+
+**CG ROM `0x3600000` (1 site).** `0x20806` loads `R2 = 0x03600000` and `0x20807` adds a
+packet field; that is the source of the upload loop at `0x20813`-`0x2081B` (`LCNTR = R3`
+rows, `M7 = 0x80`, `DM(I0, M6) = R1` into `0x2480200`/`0x2480400`). The helper `0x20886`
+reads BAR `0x80000` again inside that loop.
+
+### 67.6 What it amounts to per frame
+
+With the runtime anchors already recorded - probe61 (`I0` reaches `0x2480000` and takes 194
+distinct values inside the aperture; `I4` walks shared RAM), probe150/159 (`PC` alternates
+`0x2003C` idle with `0x20287`/`0x20293` in frames 505-517, a 2D copy loop in range
+`0x20262`-`0x202A1`) - the static picture is: the PPC fills a packet in shared RAM and
+posts comm/mailbox; the DSP runs the helper's status wait and marker sequence, walks the
+packet with `I4`, turns it into register writes at `0x2400041`-`0x2400059` and into VRAM
+writes at `0x24802C0`/`0x24804C0`, uploads a bitmap from the banked CG ROM into
+`0x2480200`/`0x2480400` with a 0x80-word stride, copies VRAM rows into shared `0x404000`
+for the host to read, and arms DMA channel 6 with `DM(0x45) = I4` (external index = the
+shared-RAM pointer) and `DM(0x40) = R1`, polling `DM(0x37)` bit 6 for completion.
+
+Not established here: what each of the 25 register offsets does in the Voodoo, how much of
+this runs per frame rather than on command, and the meaning of the `0x0FFFF03F` status
+mask.
+
+### 67.7 Limits of this map
+
+- It is reachability-based: 17,623 of 65,536 words. Code reached only through a table
+  entry whose `I0` comes from the packet is in; code behind a computed transfer this scan
+  does not model may be out.
+- Pointer traffic is attributed by linear register tracking, so a base loaded from a
+  register (`I0 = R14`) is invisible and shows up as the last immediate seen in that
+  register - the rows whose "base" is `0x2480053` at a dispatch site are that artifact, not
+  reads of `0x2480053`.
+- 8 of the 282 table entries point at buffers, and 3 aperture writes (`0x24A2F`,
+  `0x24ACE`, `0x24AF2`) lie outside the reached set.
+- Re-derive with `tools/mame0289/dsp-map.py` (commands in its docstring); the dump and the
+  disassembly text stay local.
