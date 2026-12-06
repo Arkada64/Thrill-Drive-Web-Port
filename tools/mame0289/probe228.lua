@@ -1,16 +1,15 @@
 -- probe228.lua: what the dispatcher actually does at runtime.
 --
--- The map (boot-handshake.md 67.2) infers the dispatch from the code: handlers end with
--- `I14 = DM(0x00028283, I0)` and `JUMP (M8, I14)`, and the table at 0x28283 holds 512
--- 48-bit words whose bits 39..16 are handler addresses. This probe tries to watch the
--- registers at those sites:
+-- Handlers end with `I14 = DM(0x00028283, I0)` and `JUMP (M8, I14)`; entries 0x00-0x110 of
+-- that table carry a handler address in bits 47..16 of the 48-bit word. This probe watches
+-- the registers around those sites:
 --
 --   * an instruction trace of :dsp1 (the one debugger channel that writes a readable file,
---     probe150) over frames 700-730, so every dispatch jump and its resolved target shows
---     as two consecutive PCs;
---   * :dsp1's register file sampled once per frame over frames 690-800 (PC, I0, I14, I15,
---     M8, R14) - a frame boundary is unlikely to land on a dispatch, so this mostly rules
---     sampling in or out rather than catching one;
+--     probe150) over frames 605-620, where the application's own handlers run; the dispatch
+--     jump is a two-slot delayed branch, so the target is the third instruction after it;
+--   * :dsp1's register file sampled once per frame over frames 480-630 (PC, I0, I14, I15,
+--     M8, R14) - a frame boundary rarely lands on a dispatch, so this mostly rules sampling
+--     in or out rather than catching one;
 --   * the dispatch sites themselves, as a list, so the trace can be matched against them.
 --
 -- What cannot be done on this build: data/program taps on :dsp1 never fire (probe58,
@@ -66,15 +65,9 @@ emu.register_frame_done(function()
     local pc = reg("PC")
     local key = string.format("%05X", pc or 0)
     seen[key] = (seen[key] or 0) + 1
-    if frame % 1 == 0 then
-      local hit = ""
-      for _, a in ipairs(SITES) do
-        if pc == a then hit = " <-- DISPATCH JUMP" break end
-      end
-      print(string.format("[p228] f%d PC=%s I0=%s I14=%s I15=%s M8=%s R14=%s%s",
-        frame, u32(pc), u32(reg("I0")), u32(reg("I14")), u32(reg("I15")),
-        u32(reg("M8")), u32(reg("R14")), hit))
-    end
+    print(string.format("[p228] f%d PC=%s I0=%s I14=%s I15=%s M8=%s R14=%s",
+      frame, u32(pc), u32(reg("I0")), u32(reg("I14")), u32(reg("I15")),
+      u32(reg("M8")), u32(reg("R14"))))
   end
   if frame == 605 then
     local dbg = mame.debugger
@@ -93,14 +86,14 @@ emu.register_frame_done(function()
     for _, f in ipairs({ "I0", "I14", "I15", "M8", "R14", "PC" }) do
       sizes[#sizes + 1] = f .. "=" .. u32(reg(f))
     end
-    print("[p228] f730 " .. table.concat(sizes, " "))
+    print("[p228] f620 " .. table.concat(sizes, " "))
   elseif frame == 630 then
     local keys = {}
     for k, v in pairs(seen) do keys[#keys + 1] = k .. "x" .. v end
     table.sort(keys)
-    print("[p228] distinct PCs over frames 690-800: " .. #keys)
+    print("[p228] distinct PCs over frames 480-630: " .. #keys)
     print("[p228] " .. table.concat(keys, " "))
-    print(string.format("[p228] tracelines %d",
+    print(string.format("[p228] trace bytes %d",
       (function()
         local f = io.open("dumps/p228-dsp.tr", "rb")
         if not f then return -1 end
