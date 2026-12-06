@@ -345,6 +345,18 @@ to its port 0 at `0x3400000`. So the poll cannot be satisfied from the PPC side 
 SHARC program - the one `probe215` dumped - moves that byte on its own schedule, and this engine does not run
 the SHARC. MAME does, which is why the byte moves there.
 
+The same file pins down the shared RAM at `0x78000000`. konppc allocates two banks of 64 KB
+(`DSP_BANK_SIZE * 2/4` words) and the PPC's window indexes `offset + bank * 0x4000` words, with the bank
+set from bit 0 of a write at `0x780C0000`; the DSP sees the other half, `bank ^ 1`. That is not cosmetic,
+because the guest uses it as a hand-off: it zeroes and fills its window, then flips the bank bit in the
+same store that releases the DSP from reset (`0x8000635C` fills, `0x800063CC` flips, `0x800063E0`
+releases), so from the flip on, the disk-side reads through the window come from the half it did not
+write. Our stand-in for the DSP has to follow each code path's own order: the two command senders post
+the mailbox byte *first* and flip the bank one store later (`0x80006264`, then `0x80006274`), so their
+block is still in the PPC's half when it is read, while the 0x80-byte checksum loop at `0x8000642C` runs
+after the flip and its sum must come from the other half. With both modelled as the code has them, the
+boot is unchanged: `0x800022B4`, 73 interrupts, 58,980 LAN bytes, the same main-loop pass count.
+
 That also settles what probes 221-226 could not see. The writes `probe222` never caught are the SHARC's,
 made into konppc's state rather than through the PPC's program space, so a program-space tap cannot count
 them; the reads `probe223` never caught are the same address, served by a device callback instead of RAM.

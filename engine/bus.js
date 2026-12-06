@@ -12,7 +12,8 @@
  *   0x7D020000  M48T58Y Timekeeper NVRAM, 8 KB — §7: the boot verifies three block sums through it
  *               (probe188 reads the chip's first 16 bytes at this address)
  *   0x74000000  K037122 2D register window — accepted and dropped until the 2D layer is rendered
- *   0x78000000  CG shared RAM, 64 KB — §5: untouched during boot, but the 2D init zeroes all 0x8000
+ *   0x78000000  CG shared RAM, two 64 KB banks, selected by bit 0 of a write at 0x780C0000 — §5:
+ *               untouched during boot, but the 2D init zeroes all 0x8000
  *               halfwords of it at 0x8000635C, refills it at 0x80006380, then sums it back at
  *               0x80006390 (measured: the block reads zero at 0x80006370)
  *   0x780C0000  CG comm register, four lanes (probes 191-196): lane 0 the host's command, lane 1 the
@@ -46,7 +47,9 @@ export class Bus {
     // self-test sums both windows, so without them the machine reads zeros and halts.
     this.prgromLow = prgrom ? prgrom.low : null;
     this.prgromHigh = prgrom ? prgrom.high : null;
-    this.shared = new Uint8Array(0x10000);
+    // Two 64 KB banks, as konppc allocates it (`DSP_BANK_SIZE * 2/4` words); the PPC window below indexes
+    // `offset + bank * 0x4000` words into it, i.e. byte `bank << 16`.
+    this.shared = new Uint8Array(0x20000);
     // The CG comm register as measured in probes 191-196: the host's own command in lane 0 and, in
     // lane 3, the DSP's byte, which the CG program's loop produces from the host's writes (read path).
     // Lane 1 is a constant and lane 2 is zero on the read side.
@@ -155,9 +158,15 @@ export class Bus {
   // The sum the host takes at 0x80006390 and the CG program takes at 0x20096: 0x1500 halfwords of
   // the block, one program byte per halfword. Kept as a real sum of the block rather than a constant
   // so it moves with whatever the uploader at 0x80006380 wrote.
+  // The sum the guest compares against is computed by the DSP over the same block, and the DSP's view of the
+  // shared RAM is the other bank (`dsp_shared_ram_r_sharc` indexes `(bank ^ 1) * DSP_BANK_SIZE_WORD`). The
+  // guest fills its window, flips the bank bit and only then asks for the sum - at which point the DSP reads
+  // the half the guest just wrote (0x8000635C-0x800063C8 fills and sums it, 0x800063CC flips the bank).
   cgBlockSum() {
+    const b = (this.cgSharedBank ^ 1) * 0x10000;
+    const sh = this.shared;
     let s = 0;
-    for (let i = 0; i < 0x1500; i++) s = (s + this.read16((0x78000000 + i * 2) >>> 0)) >>> 0;
+    for (let i = 0; i < 0x1500 * 2; i += 2) s = (s + ((sh[b + i] << 8) | sh[b + i + 1])) >>> 0;
     return s;
   }
 
@@ -257,7 +266,7 @@ export class Bus {
     // boot saw zeros and the game-ID check took its fatal branch at 0x800A7020.
     if (a >= 0x7d010000 && a < 0x7d020000) return 0;
     if (a >= 0x7d020000 && a < 0x7d022000) return this.nvram[a - 0x7d020000] | 0;
-    if (a >= 0x78000000 && a < 0x78010000) return this.shared[a - 0x78000000];
+    if (a >= 0x78000000 && a < 0x78010000) return this.shared[this.cgSharedBank * 0x10000 + (a - 0x78000000)];
     // CG comm register, four lanes, measured by probe191 (800 frames of sampling) and probe192/193
     // (the same frames with the host's shadow beside them):
     //   lane 0  the host's command byte - all seven of the boot's writes land here (0x00 0x01 0x00
@@ -409,7 +418,7 @@ export class Bus {
       if (off === 6) this.watchdogWrites += 1;
       return;
     }
-    if (a >= 0x78000000 && a < 0x78010000) { this.shared[a - 0x78000000] = v; return; }
+    if (a >= 0x78000000 && a < 0x78010000) { this.shared[this.cgSharedBank * 0x10000 + (a - 0x78000000)] = v; return; }
     // See the read side: the host owns lane 0 (its command) and the board drives lanes 1 and 2, which
     // keep the values measured above whatever the host stores at them. A write to lane 3 is the host's
     // byte going into the mailbox (`m_dsp_comm_ppc`), which the CG program reads; the byte the host
@@ -417,12 +426,14 @@ export class Bus {
     if (a >= 0x780c0000 && a < 0x780c0004) {
       const off = a & 3;
       // MAME's konppc_device::cgboard_dsp_comm_w_ppc decodes this word by byte lane:
-      //   +0  bit 0 = shared-RAM bank, bit 1/2 = the DSP's IRQ0/IRQ1 lines, bit 4 clear = DSP held in
-      //       reset, bit 5 = PCI register select, bit 7 sets m_dsp_state |= 0x10
+      //   +0  bit 0 = shared-RAM bank (switches the window below to the other 64 KB), bit 1/2 = the DSP's
+      //       IRQ0/IRQ1 lines, bit 4 clear = DSP held in reset, bit 5 = PCI register select, bit 7 sets
+      //       m_dsp_state |= 0x10
       //   +1  bit 6 = m_enable_3d
       //   +3  the byte the SHARC reads at its port 0 (m_dsp_comm_ppc)
       // None of the control bits come back through this window, and the DSP is not run here, so they are
-      // recorded rather than acted on - except the state bit, which the read side returns.
+      // recorded rather than acted on - except the state bit, which the read side returns, and the bank,
+      // which selects half of the shared RAM below.
       if (off === 0) {
         this.cgSharedBank = v & 1;
         this.cgDspIrq0 = (v >> 1) & 1;
@@ -483,8 +494,12 @@ export class Bus {
           this.cgShadow ^= 0x80;
           data = this.cgShadow;
           if (arg === 0x0f) {
-            const addr = ((this.shared[0] << 24) | (this.shared[1] << 16) | (this.shared[2] << 8) | this.shared[3]) >>> 0;
-            const value = ((this.shared[4] << 24) | (this.shared[5] << 16) | (this.shared[6] << 8) | this.shared[7]) >>> 0;
+            // The half the block is in: the guest writes the mailbox byte at 0x80006264 and only then flips
+            // the bank bit for the DSP at 0x80006274 (with IRQ0), so the block it just stored went into the
+            // PPC's current window - and the DSP, reading its own view after that flip, sees the same half.
+            const b = this.cgSharedBank * 0x10000;
+            const addr = ((this.shared[b] << 24) | (this.shared[b + 1] << 16) | (this.shared[b + 2] << 8) | this.shared[b + 3]) >>> 0;
+            const value = ((this.shared[b + 4] << 24) | (this.shared[b + 5] << 16) | (this.shared[b + 6] << 8) | this.shared[b + 7]) >>> 0;
             this.cgParamWrite(addr, value);
             // 0x02480048 is the host's command register for the status word at 0x02480000: a write there
             // raises the pending bit (0x400) that 0x80002DF4's poll waits for (see cgParam).
@@ -492,10 +507,11 @@ export class Bus {
               this.cgParam.set(0x02480000, (this.cgParamRead(0x02480000) | 0x400) >>> 0);
             }
           } else if (arg === 0x0e) {
-            const addr = (this.shared[0] << 24) | (this.shared[1] << 16) | (this.shared[2] << 8) | this.shared[3];
+            const b = this.cgSharedBank * 0x10000;
+            const addr = (this.shared[b] << 24) | (this.shared[b + 1] << 16) | (this.shared[b + 2] << 8) | this.shared[b + 3];
             const w = this.cgParamRead(addr >>> 0);
-            this.shared[4] = (w & 0xffff) >>> 8; this.shared[5] = w & 0xff;
-            this.shared[6] = w >>> 24; this.shared[7] = (w >>> 16) & 0xff;
+            this.shared[b + 4] = (w & 0xffff) >>> 8; this.shared[b + 5] = w & 0xff;
+            this.shared[b + 6] = w >>> 24; this.shared[b + 7] = (w >>> 16) & 0xff;
           }
         }
         this.cgPpcByte = v & 0xff;
