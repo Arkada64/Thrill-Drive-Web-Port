@@ -6269,19 +6269,25 @@ script table in the image, reached through one small-data pointer:
 - `[[r2+0x994]] = 0x80209828` (`0x80247AA4+0x994`, the word at `0x80248438`) holds 22 pointers,
   resolving to ten distinct entry points: `0x80209880`, `0x80209A50`, `0x80209C10`, `0x80209DD0`,
   `0x80209ED8`, `0x80209F28`, `0x80209F30`, `0x80209F48`, `0x80209F60`, `0x80209F80`. The record
-  area runs to `0x80209FE0`, where a table of {index, pointer} pairs begins; it starts at
+  area runs to `0x80209FE0`, where a table of {index, pointer} pairs begins - that table's base is
+  its own small-data word, `[[r2+0x998]] = 0x80209FE0`, used at `0x8007C208`. The records start at
   `0x80209880`, just past the six-entry set table at `0x802097D8` whose terminator ends at
   `0x80209824`.
 - A record is eight bytes: `+0` opcode, `+2` subcode, `+4` argument, `+6` zero.
-- `0x8007EB44` installs one: it clears 0x108 bytes of the channel block, stores the id at
+- `0x8007EB4C` installs one: it clears 0x108 bytes of the channel block, stores the id at
   `[CH+0xC4]`, `table[id]` at `[CH+0xC]`, zeroes `[CH+0xB8]`, `[CH+0]`-`[CH+6]`, `[CH+8]`,
-  `[CH+0x10]` and `[CH+0x12]`, and puts `0xFFFF` at `[CH+0x14]`.
+  `[CH+0x10]` and `[CH+0x12]`, and puts `0xFFFF` at `[CH+0x14]`. The entry is `0x8007EB4C`, not the
+  `0x8007EB44` cited earlier: the sixteen bytes at `0x8007EB3C` are `00000000 00002001 80020000
+  00000118`, and `0x8007EB44` is the third of those words - it only disassembles as `lwz r0,0(r2)`
+  and is followed by the invalid word `0x00000118`. Seven `bl` sites target `0x8007EB4C` and none
+  targets `0x8007EB44`.
 - `0x8007DAA8` executes one record per call: `r3` is the script base, the record is
   `base + 8*[CH+8]`, and the opcode at `+0` picks an arm through the word table at `0x800AC910`
   (offsets from `0x8007DA6C`). Every arm leaves `[CH+8]` one higher, and the return value says
-  whether the runner should call it again (the runner at `0x8007E9xx` loops at
-  `0x8007EB08`-`0x8007EB20`); a 0 ends the frame's pass and the next pass resumes at the next
-  record. That is why the sequence survives across frames.
+  whether the runner should call it again (the runner is `0x8007EA24`, whose prologue follows
+  `00000000 00002001 80010000 000000C4` at `0x8007EA14`; it loops at `0x8007EB08`-`0x8007EB20`, so
+  the `0x8007E9xx` in the earlier draft was a mid-function address); a 0 ends the frame's pass and
+  the next pass resumes at the next record. That is why the sequence survives across frames.
 - opcode 8 → `0x8007DBA0` → `0x8007E4E0`, which dispatches on the *subcode* at `+2` through
   `0x800AC8A0`; subcode 0 is `0x8007E520`, `lha r5,[record+4]` with offset 0 (§69.7's table).
 - opcode 7 → `0x8007DB88` → `0x8007E690(record, 7)`, which dispatches on the subcode too; its
@@ -6322,17 +6328,45 @@ No other slot produces 26 then 7, and no slot produces an append before them, so
 pins slot 7 as the script that frame ran. What the dump cannot show is the id at `[CH+0xC4]`; the
 match is by the appends, not by reading that field.
 
-**Nothing in this build writes the scripts.** No instruction in the 4 MB image forms an address in
-`0x80209828`-`0x80209FE0` (searched for `lis 0x8020` + `addi`/`ori`, for the literal words, and
-for `bl`/`b` targets), and the only reference to the table is the small-data word at `0x80248438`,
-read once at `0x8007EB5C` in the installer. The record processor only reads through `[CH+0xC]`, and
-the installer only reads `table[id]`. Slot 7's records also appear nowhere else in the image, so
-this is not a copy of a table somewhere else: either the scripts are linked at these addresses or
-they were filled before this dump was taken, but nothing in the code that runs afterwards rewrites
-them. The "builder" of the per-frame command sequence is therefore the interpreter itself:
-`0x8007DAA8` per record, `0x8007E4E0` per append, `0x8007E2CC` at the seal.
+**Nothing in this build forms the scripts' address.** The sweep decodes every word of the 4 MB
+image and carries a constant per register through `lis`, `addis`, `addi`, `addic`, `ori`, `oris` and
+`xori`, all with sign-extended immediates, and resolves 16-bit load/store displacements against a
+known base. It reports no instruction forming an address in `0x80209828`-`0x80209FE0`, which covers
+`lis 0x8020` + `addi`/`ori`, the `addis` form, and base-plus-negative-offset: the only immediates
+anywhere in `0x6700`-`0x6800` - the window `0x80210000 - 0x67D8` falls in - are `addis
+r21,r31,0x67F7` at `0x800CF164`, `addi r8,r3,0x673E` at `0x80117FC8` and `addis r13,r1,0x6705` at
+`0x801C91B4`, none of them based on an address in range.
 
-**The run, from the script bytes.** Channel block as `0x8007EB44` leaves it for id 7 (0x108 bytes
+A descriptor or section table would need the address, or a base to offset from, in data, and there
+is neither. The only word-aligned values inside the range are the 22 slot pointers at `0x80209828`
+and the two small-data words `0x80209828`/`0x80209FE0` at `0x80248438`/`0x8024843C`; of the round
+bases such a table would use - `0x80200000`, `0x80208000`, `0x80209000`, `0x80210000` - not one
+occurs anywhere in the image. `[r2+0x994]` is read once at `0x8007EB5C` and never stored. The
+`0x80209FE0` word is not a bound on the scripts but the base of a different table: `0x8007C208`
+takes it as `r29` and `0x8007C25C`-`0x8007C2AC` index it eight bytes per entry. Slot 7's records also
+appear nowhere else in the image, so this is not a copy of a table that lives somewhere else.
+
+That leaves a narrower claim than the earlier wording: no reference to this range exists in the
+image in any address form the scan can see, so a writer would have to hold the address in a
+register the scan cannot resolve, and the only in-range values that exist in the image at all are
+the table's own pointers. It is a static argument - no run-time watchpoint on `0x80209828` was ever
+obtained. The "builder" of the per-frame command sequence is the interpreter itself: `0x8007DAA8`
+per record, `0x8007E4E0` per append, `0x8007E2CC` at the seal.
+
+**Both entry points have callers, and one installs 7.** Seven sites branch to the installer
+`0x8007EB4C`: `0x8007C180`, `0x8007C894` (a tail `b`), `0x8007DC98`, `0x800933E8`, `0x80093B80`,
+`0x8009526C`, `0x800A16EC`. Seven branch to the runner `0x8007EA24`: `0x8007C1C0`, `0x8007C898`,
+`0x8007DC6C` (a one-instruction trampoline, `b 0x8007EA24`), `0x80093410`, `0x80093BF0`,
+`0x800952F0`, `0x800A1708`. The two are used side by side - `0x8007C180` installs and `0x8007C1C0`
+runs in one routine, and `0x800933E4` installs 7 with `0x80093410` running `0x40` bytes later - but
+nothing here shows a caller pairing them in a fixed way. The ids
+passed to the installer are `7` (`0x800933E4`), `6` (`0x800A16E8`), `0x11` (`0x8007DC94`), `0x14`
+(`0x8007C890`), the byte `[r29+0xB5]` (`0x80093B80`, `0x8009526C`), and at `0x8007C180` whatever the
+call at `0x8007C178` returns. Exactly one site installs 7, and slot 7 is the only script that
+appends 26 then 7; which of the seven sites ran at frame 611 is not established, because
+`[CH+0xC4]` was never dumped.
+
+**The run, from the script bytes.** Channel block as `0x8007EB4C` leaves it for id 7 (0x108 bytes
 zeroed, `[CH+0xC4] = 7`, `[CH+0xC] = 0x80209ED8`, `[CH+0x14] = 0xFFFF`), cursor at `0x78000020`
 behind the 16-halfword prefix, then:
 
