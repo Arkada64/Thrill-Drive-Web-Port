@@ -281,7 +281,8 @@ export class SharcApp {
     for (let i = 0; i < 8; i += 1) {
       this.dm.set(0x400012 + i, this.vram.get(VRAM_BASE + 0x53 + i) || 0);
     }
-    this.postStatus(true); // `BIT TOGGLE USTAT1 0x80` at 0x200D4
+    this.ustat1 |= 0x40; // `BIT SET USTAT1 0x40` at 0x200AA
+    this.postStatus(true); // `BIT TOGGLE USTAT1 0x80`, `DM(0x03400000) = USTAT1` at 0x200D4-0x200D5
     this.lastEnd = i4;
     return {
       records: this.records,

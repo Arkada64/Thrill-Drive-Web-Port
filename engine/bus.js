@@ -93,6 +93,10 @@ export class Bus {
     // recognises from the byte rather than from how many writes came before.
     this.cgPhase = 0;
     this.cgExpect = 0x7f;
+    // Whether the loader has finished and the application it loaded is the one answering. Until the
+    // block sum of `0x20096` has gone out (`cgPhase` 2), the replies come from the loader's own loop;
+    // after it, the application writes the byte and the walk's USTAT1 stores are what it says.
+    this.cgAppRunning = false;
     // Bit 7 of every answer is the shadow the guest will compare it against, and the DSP's echo that
     // 0x20087-0x2008A derive from the host's byte. The two guest protocols place the read differently:
     // 0x80004590 toggles its shadow at 0x800045B8 *before* the read it checks and stores afterwards, so
@@ -548,6 +552,7 @@ export class Bus {
           this.cgShadow = v & 0x80;
           data = ((this.cgBlockSum() >>> 7) & 0x7f) | ((~this.cgShadow) & 0x80);
           this.cgPhase = 0;
+          this.cgAppRunning = true;
         } else if (arg === 0) {
           // 0x80006310 stores the byte it read at 0x800062F4, bit 7 only, back into the mailbox: the
           // loop's entry, whose first stored byte is index 0
@@ -556,17 +561,20 @@ export class Bus {
           this.cgPhase = 1;
           this.cgExpect = 0x7f;
         } else {
-          // A command (0x0D/0x0E/0x0F ...): the DSP's status byte has no data bits, which is what
-          // 0x8000466C requires of it, and bit 7 is the tag the guest carries in its own byte: 0x8000460C
-          // composes `tag | data` before the store, and the main loop's poll at 0x800065B0 requires the
-          // answer's bits 6-7 to equal the tag at [channel+0x24] - probe221 shows MAME holding exactly
-          // the same byte in lane 3 and in that field. The upload's data bytes need the complement this
-          // branch used to model (echoing the tag there cut the boot's transfer in half), so the tag
-          // handling here is still the open question.
-          // The two parameter commands carry a word through the block (see cgParamRead): 0x0F stores
+          // The application does not decode the host's byte (probe230, boot-handshake.md §70.2): in its
+          // era nothing writes `m_dsp_comm_sharc` but the walk's own USTAT1 stores - `0x200AA`'s
+          // `BIT SET USTAT1 0x40` and `0x200D4`/`0x200D5`'s toggle-then-store - so the answer is that
+          // status byte, bits 6-7 included, and it does not move with the host's byte.
+          // The two parameter commands still carry a word through the block (see cgParamRead): 0x0F stores
           // it in the window, 0x0E puts the window's word where 0x800061EC packs its answer from.
-          this.cgShadow ^= 0x80;
-          data = this.cgShadow;
+          if (this.cgAppRunning) {
+            data = this.sharc.ustat1 & 0xff;
+          } else {
+            // Before the application runs the loader answers, and its replies are the shadow the guest
+            // carries in its own byte (see the comment above cgPhase).
+            this.cgShadow ^= 0x80;
+            data = this.cgShadow;
+          }
           if (arg === 0x0f) {
             // The half the block is in: the guest writes the mailbox byte at 0x80006264 and only then flips
             // the bank bit for the DSP at 0x80006274 (with IRQ0), so the block it just stored went into the

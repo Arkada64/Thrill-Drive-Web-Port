@@ -6515,3 +6515,37 @@ written by the walk (`0x200AA`'s `BIT SET USTAT1 0x40`, `0x200D4`'s `BIT TOGGLE 
 independent of what the host wrote. probe214's `0x0C` at `0x03400000` is that status, not a command
 the DSP dispatched. The bus's mailbox model therefore should take its app-era answers from the
 USTAT1 writes the walk makes, and the `0x20026` table stays unported because nothing reaches it.
+
+### 70.3 The engine's app-era answers, taken from USTAT1
+
+The engine now answers as the walk does instead of decoding the host's byte:
+
+- `engine/sharc.js`: the end handler sets bit 6 (`0x200AA`'s `BIT SET USTAT1 0x40`) before the
+  toggle-and-store at `0x200D4`/`0x200D5`, so a finished walk leaves `ustat1` at `0xCC` (first) and
+  `0x4C` (next), not the old `0x8C`;
+- `engine/bus.js`: once the loader's block sum has gone out (`cgPhase` 2 completes, `cgAppRunning`),
+  a command's answer is `this.sharc.ustat1 & 0xff`. The loader era's exchanges are untouched, since
+  that is when the guest is talking to `0x20086`'s loop, not to the application.
+
+**Measured, `M0_MAX=400000000 M0_AFTER=120000000 node engine/m0.mjs --init`:**
+
+| | previous answers | USTAT1 answers |
+|---|---|---|
+| target `0x800022B4` | reached at 215,311,086 steps | **never reached** |
+| final PC | `0x8000C30C` (`lr` `0x8007E978`) | `0x8000A9AC`, spinning |
+| CG mailbox at the end | ppc `0x0C`, sharc `0x80` | ppc `0x0F`, sharc `0x0C` |
+| display script, DSP walk | none, 0 walks | none, 0 walks |
+
+The CG wait still exits at step 6,400,414, as before; after that the console path runs, and from
+some point before 336,592,896 steps the guest is inside `0x8000A980` - the routine the notes already
+record as an assert that calls `udelay(0x4B4B40)` in a loop (`0x8000A980`: `mflr r0`, `stwu
+r1,-0x40(r1)`, `lis r3,0xFF1F...`, `bl 0x80004638`, `cmpwi r3,0`) - with `PC` and `lr` at
+`0x8000A9AC` and the `udelay` loop at `0x8000AA10`, i.e. it fails a check and asserts.
+
+The likely check is the main loop's mailbox wait: `0x800065B0` wants bits 6-7 of the DSP's byte to
+equal the tag at `[CH+0x24]`, which reads `0x80` here, and `USTAT1`'s bit 7 stays clear at `0x0C`
+until a walk's `0x200D4` toggles it - and no walk runs, because no display script is installed, so
+there is no list to consume. Under the old model the answer carried the guest's own tag, which is
+what let the boot through to `0x800022B4`. So the USTAT1-only answer is faithful to what the
+application writes, but on a boot that never reaches a list it leaves bit 7 clear and the guest
+cannot pass the wait; the two models differ only in that tag bit.
