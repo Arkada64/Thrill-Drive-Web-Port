@@ -59,6 +59,18 @@
  *                    index - written to `0x2400044`/`0x2400052`/`0x240004C`/`0x2400049`, with
  *                    the delay-slot overwrites that make the final values `0x44 = w5:w6`,
  *                    `0x4C = 0`, `0x49 = 0`.
+ *   0x20CE1-0x20CFE  `indices 0x5F` and `0x60`: two words and the next index. `w0 + w1` is the
+ *                    range's end and it is compared at `0x20CE4`/`0x20CF3` with the start the previous
+ *                    record of the same kind left at `I7 - 0x15` (0x5F) or `I7 - 0x14` (0x60). Below
+ *                    it, the machine re-dispatches on `I0`, which is still this record's own index -
+ *                    an infinite loop - so the port throws instead of hanging.
+ *   0x20C98-0x20CBE  `index 0x61`: the DMA channel-6 blit. `w0` is the range's start, `w1` its length
+ *                    in words; the two words after it are read, and `w1 - 2` payload words are skipped
+ *                    by `MODIFY(I4, M6)` at `0x20CB7` with `M6 = w1 - 2`, so the record spans `w1 + 3`
+ *                    words from its index word.
+ *   0x20CBF-0x20CE0  `index 0x62`: the same channel with a pair payload - `w0`, `w1`, four more words,
+ *                    then `w1 - 2` words taken two per pass of the `LCNTR = w1/2 - 1` loop at
+ *                    `0x20CD4`, so the next index is `w1 + 5` words on.
  *   0x20784-0x207AC  `indices 0x37`-`0x3A`: three words each - a 32-bit value built high-half-first
  *                    and the next index - written to `0x2400051`, `0x2400052`, `0x240004D` and
  *                    `0x2400041`; each waits on `IRPTL` bit 17 before storing. `0x3B` is the same
@@ -88,10 +100,10 @@
  * from. `R6` and `R7`, which record 9 also stores, are only ever loaded by float paths, so those two
  * slots land as 0: "not known", not measured.
  *
- * Not ported, and it throws rather than guessing: the other dispatch entries (`0x62`, `0x0A`,
- * `0x3C`-`0x3E` and the rest of the table probe231 dumped), the DMA channel 6 transfer and the
- * CG-ROM side of a tile upload. A record whose index is not below therefore stops the walk with its
- * address, instead of producing a plausible-looking frame.
+ * Not ported, and it throws rather than guessing: the rest of the table probe231 dumped (`0x0A`,
+ * `0x3D` and the entries no walked list has reached), the channel-6 transfer itself (the blit records
+ * `0x61`/`0x62` are counted, not moved) and the CG-ROM side of a tile upload. A record whose index is
+ * not below therefore stops the walk with its address, instead of producing a plausible-looking frame.
  */
 
 /** The DSP's own address of shared RAM (`I4 = 0x00400000`, `0x20098`, and `I1 = 0x00400000`,
@@ -128,8 +140,17 @@ const HANDLERS = new Map([
   [0x4e, 0x2098e],
   [0x4f, 0x20998],
   [0x42, 0x207f6],
+  [0x5f, 0x20ce1],
+  [0x60, 0x20cf0],
+  [0x61, 0x20c98],
   [0x62, 0x20cbf],
 ]);
+
+/** The blit windows the DMA records address: `0x01400000` (0x61, `0x20C98`) and `0x01400200` (0x62,
+ *  `0x20CBF`, and the fill path at `0x20CC8`). Neither is modelled - the engine has no channel 6 - so
+ *  reads from them are 0 and the transfers are counted, not moved. */
+const BLIT_A = 0x1400000;
+const BLIT_B = 0x1400200;
 
 /** The register-write records `0x20784`-`0x207AC` and `0x207D8`: handler address -> the Voodoo
  *  register offset its delay-slot store writes. Each reads a value and the next index. */
@@ -198,6 +219,10 @@ export class SharcApp {
     this.records = 0;
     this.tileRecords = 0;
     this.pixelsCopied = 0;
+    /** The channel-6 blit records (indices 0x61/0x62): how many, and how many payload words they
+     *  hand the channel. The transfer itself is not modelled. */
+    this.dmaRecords = 0;
+    this.dmaWords = 0;
     this.regWrites = 0;
     this.walks = 0;
     this.lastEnd = DSP_SHARED_BASE;
@@ -473,6 +498,83 @@ export class SharcApp {
         index = next;
         continue;
       }
+      if (handler === 0x20ce1 || handler === 0x20cf0) {
+        // 0x20CE1 (0x5F) and 0x20CF0 (0x60): two words then the next index.
+        const edge = handler === 0x20ce1 ? 0x15 : 0x14;
+        const w0 = read();
+        const w1 = read();
+        const next = read();
+        const start = this.dm.get(I7 - edge) >>> 0;
+        if ((((w0 + w1) >>> 0) < start)) {
+          // 0x20CE5/0x20CF4 jump to a dispatch on `I0`, the *current* index (set at 0x200A0), so the
+          // walk would run this same record forever.
+          throw new Error(
+            `sharc: index 0x${(index & 0xffff).toString(16)} at 0x${(i4 - 3).toString(16)}: range ` +
+            `0x${(w0 + w1).toString(16)} ends below 0x${start.toString(16)}, and 0x${handler.toString(16)} ` +
+            're-dispatches its own index there',
+          );
+        }
+        // 0x20CEA/0x20CF9 read a word from the blit window (`0x01400000`/`0x01400200` + w0) into
+        // `I7 - 0x17`/`-0x16`, and 0x20CED/0x20CFC store w0 at `I7 - 0x15`/`-0x14`. The window is not
+        // modelled, so the word is 0.
+        this.dm.set(I7 - (edge + 2), 0);
+        this.dm.set(I7 - edge, w0);
+        index = next;
+        continue;
+      }
+      if (handler === 0x20c98 || handler === 0x20cbf) {
+        // 0x20C98 (0x61) and 0x20CBF (0x62): the channel-6 blit.
+        const pairs = handler === 0x20cbf;
+        const base = pairs ? BLIT_B : BLIT_A;
+        const edge = pairs ? 0x14 : 0x15;
+        const at = i4 - 1;
+        const start = this.dm.get(I7 - edge) >>> 0;
+        const w0 = read();
+        if (start > w0) {
+          // 0x20C9D/0x20CC4: the `GT` path skips the length read, leaving `R12` as the blit address
+          // `0x01400000 + w0`, which 0x20CA4 then halves into a count. That is an address used as a
+          // length, and no list this engine has walked takes it.
+          throw new Error(
+            `sharc: index 0x${(index & 0xffff).toString(16)} at 0x${at.toString(16)}: range start ` +
+            `0x${w0.toString(16)} is below 0x${start.toString(16)}, the branch that treats an address as a length`,
+          );
+        }
+        const w1 = read();
+        if (pairs) {
+          // 0x20CCE-0x20CD1: four more words; 0x20CCB/0x20CCC/0x20CCF leave `R13 = w1/2 - 2`, and the
+          // `LCNTR = R13, DO (0x20CD7)` loop takes two words per pass (0x20CD5/0x20CD6), so the payload
+          // is `w1 - 4` words and the next index is `w1 + 3` words from this record's index word.
+          read(); // w2, the index into the 0x282EF data block
+          read(); // w3
+          read(); // w4
+          read(); // w5
+          for (let k = 0; k < (w1 >> 1) - 2; k += 1) {
+            read();
+            read();
+          }
+          // 0x20CC9: the fill loop's `R0 = R0 + 1` per pass leaves `w0 + 1` in the shared slot.
+          this.dm.set(I7 - edge, (w0 + 1) >>> 0);
+        } else {
+          read(); // w2, the index into the 0x282EF data block
+          read(); // w3
+          // 0x20CA2: the same fill leaves `w0 + 1`; 0x20CB0-0x20CB6 then write the channel's
+          // registers (`DM(0x1C)` = 0, `DM(0x45)` = I4, `DM(0x47)` = w1 - 2, `DM(0x42)` = w1/2 - 1,
+          // `DM(0x1C)` = 0x341). The transfer itself is not modelled.
+          this.dm.set(I7 - edge, (w0 + 1) >>> 0);
+          // 0x20CB7: `MODIFY(I4, M6)` with `M6 = w1 - 2` steps over the payload without reading it.
+          i4 += Math.max(0, w1 - 2);
+          this.dm.set(0x1c, 0);
+          this.dm.set(0x45, i4 >>> 0);
+          this.dm.set(0x47, Math.max(0, (w1 - 2) >>> 0));
+          this.dm.set(0x42, Math.max(0, ((w1 >> 1) - 1) >>> 0));
+          this.dm.set(0x1c, 0x341);
+        }
+        this.dmaRecords += 1;
+        this.dmaWords += Math.max(0, w1 - 2);
+        this.trace[this.trace.length - 1].record = { dma: true, start: w0, words: w1, base };
+        index = read();
+        continue;
+      }
       if (VRAM_RECORDS.has(handler)) {
         // 0x2098E-0x20997 and 0x20998-0x209A1: the same three words as the register records, but
         // the delay-slot store lands in the packet buffers at `0x24802C2`/`0x24804C2` (0x20996,
@@ -559,6 +661,8 @@ export class SharcApp {
       records: walkRecords,
       tileRecords: this.tileRecords,
       pixelsCopied: this.pixelsCopied,
+      dmaRecords: this.dmaRecords,
+      dmaWords: this.dmaWords,
       regWrites: this.regWrites,
       end: i4,
     };

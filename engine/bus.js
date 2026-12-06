@@ -72,6 +72,8 @@ export class Bus {
     this.dspRecords = 0;
     this.dspTiles = 0;
     this.dspPixels = 0;
+    this.dspDmaRecords = 0;
+    this.dspDmaWords = 0;
     this.dspWalkError = null;
     this.cgState = 0x80; // m_dsp_state at device_start
     this.cgSharedBank = 0; // m_dsp_shared_ram_bank, from bit 0 of a write at +0
@@ -225,6 +227,8 @@ export class Bus {
       this.dspRecords = this.sharc.records;
       this.dspTiles = this.sharc.tileRecords;
       this.dspPixels = this.sharc.pixelsCopied;
+      this.dspDmaRecords = this.sharc.dmaRecords;
+      this.dspDmaWords = this.sharc.dmaWords;
       this.dspLastEnd = report.end;
       this.cgSharcByte = this.sharc.sharcByte & 0xff;
       if (process.env.M0_DSPLOG) this.logWalk('commit', before, tagBefore);
@@ -236,6 +240,8 @@ export class Bus {
       this.dspRecords = this.sharc.records;
       this.dspTiles = this.sharc.tileRecords;
       this.dspPixels = this.sharc.pixelsCopied;
+      this.dspDmaRecords = this.sharc.dmaRecords;
+      this.dspDmaWords = this.sharc.dmaWords;
       // The mailbox still advances: on the machine the record it could not walk is one the DSP has a
       // handler for, and the list ends in the same end handler. Without the post the byte would fall
       // a toggle behind the tag and every later frame's compare would fail.

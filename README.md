@@ -39,8 +39,9 @@ machine's, not constructed. `node engine/m0.mjs --ready` releases the poll at `0
 **Working.** The full boot chain to the main loop at `0x800022B4`, and the loop itself with the board's
 per-frame interrupt (`M0_AFTER=<n>`, see *Running the main loop* below). The guest's CG send after
 entering it completes, since the mailbox answer is now the ported SHARC end handler's byte, so the frame
-handler commits a list every frame and the ported walk consumes it: 113 walks, 543 records, 79 tile
-records and 98,368 pixels (*The mailbox byte is now the SHARC's own* below). The 2D init's own list now
+handler commits a list every frame and the ported walk consumes it: 113 walks, 600 records, 79 tile
+records, 98,368 pixels and 50 blit records carrying 16,536 payload words (*The mailbox byte is now the
+SHARC's own* below). No walk aborts any more; a full frame walk is 4 records. The 2D init's own list now
 walks to its index-0 terminator - 30 records, ending at `0x40005C` - where it used to stop at record
 `0x8` (*§70.8* in `tools/ghidra/boot-handshake.md`). The display script is installed too: the 2D
 init's setup enters `0x8007EB4C` with id 7, so the block at `0x803E5E2C` holds `base 0x80209ED8`, the
@@ -161,9 +162,9 @@ loop at `0x800022B4` - 335,311,086 steps and 219 interrupts.
 walk end - with its parity seeded to the tag's bit 7 when the loader hands over. That keeps the
 compare at `0x8000208C` zero, so the frame handler falls through to `0x80009050` and commits a list
 every frame (the fourth hit's `lr` is `0x80002094`), and the walk at `0x8000907C` runs it:
-`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init` now reports `113 walk(s), 543 records,
-79 tile records, 98368 pixels`: the guest commits a list every frame, the walk consumes it and the tile
-records reach the VRAM model. Getting there took two fixes. Records 4-7 came from the dispatch table
+`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init` now reports `113 walk(s), 600 records,
+79 tile records, 98368 pixels, 50 blit records / 16536 payload words`: the guest commits a list every
+frame, the walk consumes it and the tile records reach the VRAM model. Getting there took two fixes. Records 4-7 came from the dispatch table
 `probe231` dumped and from the handler code itself (`boot-handshake.md` §70.6), so the init's chain
 `3 -> 5 -> 4 -> 6 -> 7` is walked (`-32`/`-32668` for record 4, the `0000 0000 7fff` triple for record
 6). The second was the double walk: a bank-flip write walked the other half a second time and its end
@@ -175,8 +176,10 @@ its ten records run, and the arm routine at `0x8007E2CC` stores `0x80208D20` for
 streamer walks and then chains to set 7 (`0x80207E74`). The "empty block" this paragraph used to report
 was `m0.mjs` dereferencing the block's own address rather than reading it (`§70.9`). The 2D init's list
 is walked whole (records `0x08`, `0x09`, `0x37`-`0x41`, `0x4E`, `0x4F` came from the same
-dispatch table, `§70.8`): 30 dispatches, ending at `0x40005C`. The frame lists are the ones that still
-stop - against `0x5F`/`0x61`/`0x62`, a different list whose handlers are not ported.
+dispatch table, `§70.8`): 30 dispatches, ending at `0x40005C`. The frame lists walk to their terminator
+too, now that `0x5F`/`0x60` and the channel-6 blits `0x61`/`0x62` are ported (`§70.10`): 102 of the 112
+frame walks are the 4-record prefix plus a blit, the largest is 83 records (the prefix plus the 79 the
+display script's streamer emits), and the channel-6 transfer itself is counted rather than modelled.
 
 **The exchange, measured over the whole run.**
 `probe195` taps lane 0, lane 3 and the shadow separately across the init; `probe196` keeps the lane taps

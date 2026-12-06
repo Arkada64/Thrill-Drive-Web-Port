@@ -7136,3 +7136,78 @@ opcode-1 records write at the cursor - was measured only in §69.7's harness, no
 Checks: `verify-frame`, `verify-console`, `compare-frame` and `dsp-check` all exit 0 after the readout
 fix; the boot is unchanged at 335,311,086 steps, 219 interrupts, `0xDA`, and the DSP walk reports the
 same 113 walks / 543 records / 79 tiles / 98,368 pixels.
+
+## 70.10 The blit records, and the frame lists walk to their terminator
+
+§70.8 left every frame list aborting four records in, on indices `0x5F`, `0x61` or `0x62` at `0x400010`.
+Those are three more dispatch entries from probe231's table, plus `0x60`, which shares `0x5F`'s handler
+shape and appears in the same lists:
+
+| index | entry | range |
+|---|---|---|
+| `0x5F` | `0x00020CE1` | `0x20CE1`-`0x20CEF` |
+| `0x60` | `0x00020CF0` | `0x20CF0`-`0x20CFE` |
+| `0x61` | `0x00020C98` | `0x20C98`-`0x20CBE` |
+| `0x62` | `0x00020CBF` | `0x20CBF`-`0x20CE0` |
+
+### `0x5F`/`0x60`: two words, and a range test
+
+Both read `w0`, `w1` and the next index, then `R3 = w0 + w1` (the record's end) is compared at `0x20CE4`
+/`0x20CF3` with the start the previous record of the same kind left at `I7 - 0x15` (`0x5F`) or
+`I7 - 0x14` (`0x60`). On the normal path `0x20CEA`/`0x20CF9` read a word from the blit window
+(`0x01400000 + w0`, `0x01400200 + w0`) into `I7 - 0x17`/`-0x16` and `0x20CED`/`0x20CFC` store `w0` back
+as the new start. Below the stored start the branch at `0x20CE5`/`0x20CF4` jumps to a dispatch on
+`I0` - which is still *this* record's index (`I0 = R0` at `0x200A0`) - so the machine would run the same
+record forever. That is a real quirk, and the port throws on it rather than hanging.
+
+### `0x61`: the channel-6 blit, `w1 + 3` words
+
+`w0` (range start), `w1` (length in words), two more words, then `MODIFY(I4, M6)` at `0x20CB7` with
+`M6 = w1 - 2` steps over the payload **without reading it**, so the next index is `w1 + 3` words after
+the index word. That formula is confirmed by the guest's own list, not by reading registers: the
+commit that aborts on `0x61` at `0x400010` has `0000 0208 0017 00ff` at `0x400011`-`0x400014`, so
+`w1 = 0x208` and the next index should be at `0x40021B` - and the memory dump has `0x0000` exactly
+there, the list's terminator.
+
+(The `GT` path at `0x20C9D` skips the length read and leaves `R12 = 0x01400000 + w0`, which `0x20CA4`
+then halves into a count: an address used as a length. The port refuses that branch too.)
+
+### `0x62`: the same channel with a pair payload, `w1 + 3` words
+
+`w0`, `w1`, four more words, then `LCNTR = R13, DO (0x20CD7)` takes two words per pass. `R13` is
+`w1/2 - 1` at `0x20CCC` **and one less again at `0x20CCF`**, so the payload is `w1 - 4` words and the
+next index is `w1 + 3` words on - the same offset `0x61` has, with two more words at the head and two
+fewer in the body. The first port used `w1/2 - 1` passes and landed two words late (on `0x218` at
+`0x40004D`, the length word of the next record), which is how the second decrement was found.
+
+Neither transfer is modelled: the engine has no channel 6, so the blit windows `0x01400000`/`0x01400200`
+are unread (the `0x5F`/`0x60` window reads are 0) and untouched (the copy loops are not run). The
+handler's own `DM(0x1C)`/`0x40`/`0x42`/`0x45`/`0x47` stores are made, and `SharcApp` counts the records
+and their payload words instead of moving them.
+
+### What the frame lists consume now
+
+`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init`, `M0_DSPLOG=1` gives the per-walk counts:
+
+| records in the walk | walks |
+|---|---|
+| 1 (a bare terminator) | 3 |
+| **4** (indices `2`, `3`, `1`, `61`) | **102** |
+| 5 | 4 |
+| 6 | 1 |
+| 30 (the 2D init's list) | 1 |
+| 50 | 1 |
+| 83 | 1 |
+
+113 walks, **600 records**, no aborts at all - every walk ends in the index-0 handler. A full frame walk
+is **4 records**, which is what 102 of the 112 frame walks are; the chain the aborts used to print for
+them was `2` at `0x400000`, `3` at `0x400001`, `1` at `0x400008` and the blit at `0x400010`, i.e. the
+three prefix records plus a `0x61` or `0x62`. The odd ones out are one 6-record walk, four 5-record walks, three
+empty lists and two big ones: 50 and 83. **83 = 4 + 79**, the prefix plus the 79 records §69.8 measured
+the display script's streamer emitting, which is the frame whose list also carries the 79 tile records
+(the tile and pixel totals are unchanged at 79 / 98,368). Totals across the run: 79 tile records, 50
+blit records, 16,536 payload words.
+
+Checks: `verify-frame`, `verify-console`, `compare-frame` and `dsp-check` all exit 0; the boot is
+unchanged at 335,311,086 steps, 219 interrupts, `0xDA`, and the display script block is still id 7 with
+the streamer's end state (§70.9).
