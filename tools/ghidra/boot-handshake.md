@@ -6436,11 +6436,25 @@ ROM, which is not in this repository: the tile loop counts pixels and writes zer
 `0x240004C`/`0x2400049`/`0x2400052` = 0, the `(M6 +/- I1)` pair, and the record at `0x40011B`
 decoding to source `0x36B456A`, destination `0x02608000`, stride 1, 64x64, format 0.
 
-**What it does not do yet.** `engine/bus.js` hands the port the bank the guest just finished on
-every flip (`consumeDspList`), and the first live list the engine produces begins with index
-`0x65` at `0x400000` - a record type the six measured handlers do not cover, so the walk stops
-there and the bus records `sharc: index 0x65 at 0x400000 has no ported handler`. Frame 611's list
-starts with index 2 instead, so the two lists are not the same frame's. Also still open: the
-mailbox byte the main loop's wait reads (the boot's protocol answers `0x80`/`0x00`, while probe214
-measured `0x0C` at `0x03400000` in the main loop), the `0x62` handler, the floating-point
-transform records, and DMA channel 6.
+**Correction: the engine has no live list yet, and the `0x65` was not one.** The first half
+`0x78000000` carries after boot is the program the host stages for the loader - probe227 traced
+`I1` walking it from `0x400000`, and its first word `0x0065` is program data, not a record index.
+Consumption is now triggered where the guest finishes a frame's list (the cursor reset and
+terminator in `0x80009050`, `0x80009078`/`0x8000907C`) and gated on the frame loop having started;
+the bank flip is *not* a per-frame event, which the earlier wiring assumed.
+
+Measured on the boot run at 219 frames (`M0_AFTER=120000000`): `[0x80250000] = 1`, so `0x8000202C`
+takes its counter path and reaches `0x80002084`, but the branch at `0x8000208C` takes
+`0x80008F78` every frame - never `0x80009050` - and the channel block at `0x803E5E2C` is untouched:
+`[CH+0xC] = 0`, `[CH+0xC4] = 0`, `[CH+8] = 0`, `[CH+0x14..] = 0`, `[CH+0xF4] = 0`. So no display
+script is installed and no list is built; the frame-611 list belongs to a later game state than
+this run reaches.
+
+The mailbox is not what stops it either: sampled at the wait, the tag at `[[r2+8]]+0x24` is
+`0x80` and the DSP's byte is `0x80`, so `(byte ^ tag) & 0xC0 = 0` and `0x800065B0` reports
+agreement. What remains upstream is the application's mailbox handler: its entry at `0x2001C`
+reads the host's byte, masks it to seven bits and dispatches through the table of jump words at
+`0x20026` (`PX = PM(0x00020026, I15)`, `I15 = PX2`), whose entries are handler addresses - entry
+`0x0C`, the byte the main loop sends first, is `0x00020007`. Porting that dispatch and the handlers
+it selects is the next piece; the record handlers below are only reached once the game asks for a
+list.

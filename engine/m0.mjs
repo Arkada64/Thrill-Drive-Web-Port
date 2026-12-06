@@ -225,8 +225,19 @@ try {
       cpu.raiseExternal(CG_IRQ);
       nextIrq += FRAME_TICKS;
       irqRaised += 1;
+      bus.cgFrames = irqRaised; // the frame count the bus gates the DSP handover on
     }
-    if (stopPc !== null && pc === stopPc && ++stopHits >= stopAfter) { hitStop = true; break; }
+    if (pc === 0x8000907c) bus.consumeFrameList();
+    if (stopPc !== null && pc === stopPc && ++stopHits >= stopAfter) {
+      // The main loop's mailbox wait (0x800065B0): it compares bits 6-7 of the DSP's byte with
+      // the tag byte at [[r2+8]] + 0x24. Printing both names what the wait actually wants.
+      if (pc === 0x800065b0) {
+        const holder = bus.read32(0x80247aa4 + 8);
+        const tagPtr = bus.read32(holder);
+        console.log(`[m0] wait 0x800065B0: tag 0x${bus.read8(tagPtr + 0x24).toString(16)} at [[r2+8]]=0x${holder.toString(16)} -> 0x${tagPtr.toString(16)}+0x24, mailbox byte 0x${bus.read8(0x780c0003).toString(16)}`);
+      }
+      hitStop = true; break;
+    }
     if (afterUntil && cpu.steps >= afterUntil) { console.log('[m0] M0_AFTER budget spent'); break; }
     if (sendOn) {
       // Who calls the pattern filler, and with what count: r3 = target, r4 = count, r5 = state ptr,
@@ -299,6 +310,10 @@ if (cgLog) {
 }
 console.log(`[m0] watched hits: ${[...hits.entries()].map(([a, n]) => `0x${a.toString(16)}x${n}`).join(' ') || 'none'}`);
 console.log(`[m0] sysreg port reads ${bus.reads7d00}, watchdog kicks ${bus.watchdogWrites}, LEDs 0x${bus.led.toString(16)}`);
+const bootPtr = bus.read32(0x80247aa4);
+console.log(`[m0] boot flag: [0x80247AA4]=0x${bootPtr.toString(16)} -> [0x${bootPtr.toString(16)}]=0x${bus.read32(bootPtr).toString(16)}`);
+const ch = bus.read32(0x803e5e2c);
+console.log(`[m0] display script: base 0x${bus.read32(ch + 0xc).toString(16)}, id ${bus.read16(ch + 0xc4)}, record ${bus.read16(ch + 8)}, armed set 0x${bus.read32(ch + 0xf4).toString(16)}, sequence[0..3] ${[0,2,4,6].map((o) => bus.read16(ch + 0x14 + o).toString(16)).join(' ')}`);
 console.log(`[m0] DSP walk: ${bus.dspWalks} walk(s), ${bus.dspRecords} records, ${bus.dspTiles} tile records, ${bus.dspPixels} pixels${bus.dspWalkError ? `, first error: ${bus.dspWalkError}` : ''}`);
 console.log(`[m0] CG comm: ppc byte 0x${bus.cgPpcByte.toString(16)}, sharc byte 0x${bus.cgSharcByte.toString(16)}, dsp state 0x${bus.cgState.toString(16)}, shared bank ${bus.cgSharedBank}, dsp ${bus.cgDspReset ? 'held in reset' : 'released'}, irq lines ${bus.cgDspIrq0}/${bus.cgDspIrq1}, 3d ${bus.cgDsp3d ? 'enabled' : 'disabled'}`);
 console.log(`[m0] LAN board: ${bus.lanBytes} bytes uploaded, last byte 0x${bus.lanByte.toString(16)}, command 0x${bus.lanCommand.toString(16)}`);

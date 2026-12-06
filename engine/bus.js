@@ -187,11 +187,48 @@ export class Bus {
   // `dsp_shared_ram_r_sharc`) is the one just finished. Handing it to the ported application
   // consumes it: the walk advances the DSP's pointer, writes the Voodoo registers the records
   // carry and copies its tile records. Errors are recorded, not thrown.
+  // The frame's list is complete when the guest's 0x80009050 has appended the 0 terminator and
+  // reset the cursor to 0x78000000 (`sth r0,[r6]`/`stw r4,[r3+24]` at 0x80009078/0x8000907C). The
+  // walk then sees what the guest just wrote, in the window the PPC itself uses.
+  consumeFrameList() {
+    if (!(this.cgFrames > 0)) return;
+    const half = this.cgSharedBank * 0x10000;
+    const first = (this.shared[half] << 8) | this.shared[half + 1];
+    if (first === 0) return;
+    const view = this.shared.subarray(half, half + 0x10000);
+    if (process.env.M0_DSPDUMP && !this.dspDumped) {
+      this.dspDumped = true;
+      const w = [];
+      for (let i = 0; i < 0x30; i += 1) w.push(((view[i * 2] << 8) | view[i * 2 + 1]).toString(16).padStart(4, '0'));
+      console.log(`[m0] frame list at bank ${this.cgSharedBank}: ${w.join(' ')}`);
+    }
+    try {
+      const report = this.sharc.walk(view);
+      this.dspWalks = this.sharc.walks;
+      this.dspRecords = this.sharc.records;
+      this.dspTiles = this.sharc.tileRecords;
+      this.dspPixels = this.sharc.pixelsCopied;
+      this.dspLastEnd = report.end;
+    } catch (err) {
+      if (!this.dspWalkError) this.dspWalkError = err.message;
+    }
+  }
+
   consumeDspList(bank) {
+    // Only after the guest has entered its frame loop: before that, 0x78000000 carries the
+    // program the host stages for the loader (probe227 traces `I1` walking it from 0x400000), and
+    // its first word is program data, not a record index.
+    if (!(this.cgFrames > 0)) return;
     const half = (bank ^ 1) * 0x10000;
     const first = (this.shared[half] << 8) | this.shared[half + 1];
     if (first === 0) return; // nothing was written there
     const view = this.shared.subarray(half, half + 0x10000);
+    if (process.env.M0_DSPDUMP && !this.dspDumped) {
+      this.dspDumped = true;
+      const w = [];
+      for (let i = 0; i < 0x40; i += 1) w.push(((view[i * 2] << 8) | view[i * 2 + 1]).toString(16).padStart(4, '0'));
+      console.log(`[m0] DSP list at bank ${bank ^ 1}: ${w.join(' ')}`);
+    }
     try {
       const report = this.sharc.walk(view);
       this.dspWalks = this.sharc.walks;
