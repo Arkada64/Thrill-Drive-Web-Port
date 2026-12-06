@@ -30,7 +30,8 @@
  * Diagnostics: M0_MAX (step budget), M0_AFTER=<n> (do not stop at the target - run n more steps into
  * the main loop), M0_RING (record the last 24 instructions), M0_WATCH=<n>
  * (log writes to GPR n), M0_CGLOG (the last CG mailbox exchanges), M0_WRITE=<addr> (the last byte stores to
- * one address, with the storing PC), M0_PROFILE (hot PCs), M0_FILL (log calls into the memory-test fillers),
+ * one address, with the storing PC), M0_PROFILE (hot PCs), M0_DSPLOG (each list walk, with the mailbox
+ * byte against the tag), M0_FILL (log calls into the memory-test fillers),
  * M0_SEND (log calls into the console flush at 0x80053E08), M0_STOP=<pc> / M0_STOP_N=<n> (stop on
  * the n-th execute of a PC and dump every GPR), M0_RAMDIFF (how RAM differs from the loaded image).
  *
@@ -171,6 +172,11 @@ const watched = new Map([
   [0x80006984, 'CG wait loop: exited'],
   [0x800022b0, 'main loop call'],
   [0x800022b4, 'main loop branch (target)'],
+  [0x80009050, 'frame commit (terminator + bank flip)'],
+  [0x8000907c, 'walk trigger (the commit tail)'],
+  [0x8007e928, 'frame producer: mailbox-agreement spin'],
+  [0x8007e2cc, 'frame producer: display-script arm'],
+  [0x8007e950, 'frame producer: record writer'],
 ]);
 
 const hits = new Map();

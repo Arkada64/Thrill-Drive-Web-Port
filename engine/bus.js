@@ -209,6 +209,7 @@ export class Bus {
       for (let i = 0; i < 0x30; i += 1) w.push(((view[i * 2] << 8) | view[i * 2 + 1]).toString(16).padStart(4, '0'));
       console.log(`[m0] frame list at bank ${this.cgSharedBank}: ${w.join(' ')}`);
     }
+    const before = this.cgSharcByte & 0xff;
     try {
       const report = this.sharc.walk(view);
       this.dspWalks = this.sharc.walks;
@@ -217,6 +218,7 @@ export class Bus {
       this.dspPixels = this.sharc.pixelsCopied;
       this.dspLastEnd = report.end;
       this.cgSharcByte = this.sharc.sharcByte & 0xff;
+      if (process.env.M0_DSPLOG) this.logWalk('commit', before);
     } catch (err) {
       if (!this.dspWalkError) this.dspWalkError = err.message;
       // A walk that stopped on an unported index still consumed the records before it; report that
@@ -229,7 +231,18 @@ export class Bus {
       // handler for, and the list ends in the same end handler. Without the post the byte would fall
       // a toggle behind the tag and every later frame's compare would fail.
       this.cgSharcByte = this.sharc.endHandler() & 0xff;
+      if (process.env.M0_DSPLOG) this.logWalk('commit (aborted)', before);
     }
+  }
+
+  /** `M0_DSPLOG`: which path walked the list, and the byte against the tag at that moment. The
+   *  frame producer's agreement loop (`0x8007E950`) only exits when they match, so a walk that
+   *  advances one and not the other is visible here first. */
+  logWalk(src, before) {
+    console.log(
+      `[m0] walk ${src}: byte 0x${before.toString(16)} -> 0x${(this.cgSharcByte & 0xff).toString(16)},` +
+      ` tag 0x${(this.cgTagByte() & 0xff).toString(16)}`,
+    );
   }
 
   consumeDspList(bank) {
@@ -247,6 +260,7 @@ export class Bus {
       for (let i = 0; i < 0x40; i += 1) w.push(((view[i * 2] << 8) | view[i * 2 + 1]).toString(16).padStart(4, '0'));
       console.log(`[m0] DSP list at bank ${bank ^ 1}: ${w.join(' ')}`);
     }
+    if (process.env.M0_DSPLOG) this.logWalk(`bank write -> bank ${bank ^ 1}`, this.cgSharcByte & 0xff);
     try {
       const report = this.sharc.walk(view);
       this.dspWalks = this.sharc.walks;
