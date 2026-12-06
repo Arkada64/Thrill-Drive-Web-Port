@@ -1,0 +1,296 @@
+/**
+ * The CG board's DSP half, ported from the program the host uploads to it.
+ *
+ * The PowerPC does not draw: it fills a list in CG shared RAM and hands it over (`0x80009050`
+ * flips the bank, `0x80008F78`/`0x800090FC` finish it). Everything that reaches the Voodoo is
+ * produced by the SHARC application walking that list. Until now this engine had a hand-written
+ * stand-in for one boot exchange and nothing that consumed the list, which is why the main loop
+ * stalled at the first record of every frame.
+ *
+ * This module is that consumer. It is a port of the application image, not an instruction
+ * interpreter: each routine below is transcribed from the disassembly of a word range in
+ * `dumps/p227-prog-2000.bin` (the image probe227 dumped from frame 560 on, once the host had
+ * copied the application over the loader), and every constant that appears in it is the one the
+ * dumped instruction loads. Where a value is still an inference it says so.
+ *
+ * What is ported, and from where:
+ *
+ *   0x20098-0x200A9  the walk's entry: `I4 = 0x400000` (the DSP's view of shared RAM), and the
+ *                    dispatch (`R0 = DM(I4, M1)`, `I0 = R0`, `I14 = DM(0x28283, I0)`,
+ *                    `JUMP (M8, I14) (DB)`), with the delay slot's `DM(0x2480048) = R1` and
+ *                    `DM(0x2821F) = R8`.
+ *   0x200AA-0x200D5  the idle handler (`index 0`): the walk's end, the sync helper `0x200D6`,
+ *                    the eight-word reply read from `0x2480053` and the status word to
+ *                    `0x400010`. Its `BIT SET USTAT1 0x40` is the status byte the host reads.
+ *   0x20122          `index 2`: one word, the next index; writes 0 to `0x240004A` in the delay
+ *                    slot.
+ *   0x2012A-0x20161  `index 3`: six words and the next index; `M6 = w0`, `M7 = w1`, `I1 = w2`,
+ *                    `I2 = w3` and the -443 pair (`0xFE45`, sign-extended) goes to the
+ *                    projection state at `0x28220`; `0x2400046` and `0x2400047` are built from
+ *                    `(M6 +/- I1)` and `(M7 +/- I2)`. The packing at `0x2015B`-`0x20161` was not
+ *                    traced bit by bit (boot-handshake.md §68.3), so the two words are recorded
+ *                    as the pair the doc infers, not as a measured register value.
+ *   0x2010F-0x20121  `index 1`: eight words - three 32-bit values, a 16-bit one, and the next
+ *                    index - written to `0x2400044`/`0x2400052`/`0x240004C`/`0x2400049`, with
+ *                    the delay-slot overwrites that make the final values `0x44 = w5:w6`,
+ *                    `0x4C = 0`, `0x49 = 0`.
+ *   0x207F6-0x2084C  `index 0x42`: the 14-word tile record (source in the CG ROM window, VRAM
+ *                    destination, stride, width-1, height, format, next index) and its copy
+ *                    loops at `0x20811`-0x2081B and `0x20823`-0x20844`.
+ *   0x2007D-0x20095  the loader's mailbox link test, run before the host uploads the
+ *                    application: `M0 = 0`, `I0 = 0x3400000`, `R14 = 0x80`,
+ *                    `R1 = DM(0x00, I0)`, `R1 = R1 AND R14`, `R1 = BTGL R1 BY 7`,
+ *                    `DM(I0, M0) = R1` inside `LCNTR = 0x80, DO (0x20095) UNTIL LCE`.
+ *
+ * Not ported, and it throws rather than guessing: the other dispatch entries (`0x62` and the
+ * rest of the table probe228 lists), the floating-point transform records, the DMA channel 6
+ * transfer and the CG-ROM side of a tile upload. A record whose index is not below therefore
+ * stops the walk with its address, instead of producing a plausible-looking frame.
+ */
+
+/** The DSP's own address of shared RAM (`I4 = 0x00400000`, `0x20098`, and `I1 = 0x00400000`,
+ *  `0x20007`; probe227's copy trace walks `I1` from `0x400000` to `0x407743`). */
+export const DSP_SHARED_BASE = 0x400000;
+
+/** The application's dispatch table in data memory: `I14 = DM(0x00028283, I0)` at `0x200A6`,
+ *  `0x2011A`, `0x20124`, `0x2068`, `0x2081F` and the rest. Entries are 32-bit handler addresses
+ *  at four-byte stride; probe228 read `0x282C5` (= index 0x42) as `0x000207F6` followed by
+ *  `0x00004311`, and the six entries below are the handler for every index it caught in 141
+ *  traced dispatches. */
+const HANDLERS = new Map([
+  [0x00, 0x200aa],
+  [0x01, 0x2010f],
+  [0x02, 0x20122],
+  [0x03, 0x2012a],
+  [0x42, 0x207f6],
+  [0x62, 0x20cbf],
+]);
+
+/** CG ROM behind the DSP's `0x03600000` window: the source of every tile upload (`I2 =
+ *  0x03600000 + value`, `0x20807`). The ROM is not in this repository, so reads return 0 and the
+ *  copy is counted, not drawn. */
+export const CG_ROM_BASE = 0x3600000;
+
+/** The Voodoo register apertures the handlers write: `DM(0x02400044)`-`DM(0x02400053)` from the
+ *  prefix records, and the VRAM windows `0x02480200`/`0x02480400` the tile handler uses. */
+export const VOODOO_REG_BASE = 0x2400000;
+export const VRAM_BASE = 0x2480000;
+
+export class SharcApp {
+  constructor() {
+    /** Data memory, sparse: word address -> 32-bit value. The packet lives in shared RAM and is
+     *  read through `sharedWord`, not here. */
+    this.dm = new Map();
+    /** Voodoo registers and VRAM, keyed by the DSP address the handler stores to. */
+    this.voodoo = new Map();
+    this.vram = new Map();
+    /** The status word the host polls at `0x78000000`/`0x2480000`: probe211 measured
+     *  `0x0FFFF03F` at rest, gaining `0x400` when the host posts a command. */
+    this.status = 0x0ffff03f;
+    /** Mailbox: the host's byte (what the DSP reads at `DM(0x03400000)`), the DSP's byte (what
+     *  the host reads at `0x780C0003`), and the USTAT1 the program toggles. probe214 read the
+     *  mailbox at `0x0C` in the main loop; the program changes bit 7 of USTAT1 per exchange
+     *  (`0x20093`/`0x20094` in the loader, `0x200D4`/`0x200D5` in the application's handler). */
+    this.hostByte = 0;
+    this.ustat1 = 0x0c;
+    this.sharcByte = 0x80; // probe197: 0x80 at rest
+    /** Counters, so a run can report what was consumed rather than what was hoped for. */
+    this.records = 0;
+    this.tileRecords = 0;
+    this.pixelsCopied = 0;
+    this.regWrites = 0;
+    this.walks = 0;
+    this.lastEnd = DSP_SHARED_BASE;
+    this.trace = [];
+  }
+
+  /** `DM(0x03400000) = USTAT1` (`0x20094`, `0x200D5`, `0x2012F`): the DSP's byte into the
+   *  mailbox, which is the only thing MAME's `dsp_comm_sharc_w` writes for the host to read. */
+  postStatus(bit7Toggle) {
+    if (bit7Toggle) this.ustat1 ^= 0x80;
+    this.sharcByte = this.ustat1 & 0xff;
+    return this.sharcByte;
+  }
+
+  /** The loader's link test, `0x2007D`-`0x20095`, as the 128 exchanges it performs: the answer
+   *  for the host's byte `b` is `(b & 0x80) ^ 0x80`, and the loop's index is the countdown. The
+   *  host's own `0x80004590` requires `0x00, 0x81, 0x02, 0x83, ...`; this is the routine that
+   *  produces it. */
+  linkTestAnswer(byte) {
+    return ((byte & 0x80) ^ 0x80) & 0xff;
+  }
+
+  /** A host write to mailbox lane 3 (`0x780C0003`), which `dsp_comm_sharc_r` returns from
+   *  `m_dsp_comm_ppc[0]`. The application's handler (`0x20020`, `0x20021`) reads this byte,
+   *  masks it to seven bits and dispatches; every path ends by storing USTAT1 into
+   *  `DM(0x03400000)` with bit 7 toggled (`0x200D3`-`0x200D5`) or set (`0x200AA`-`0x200AB`). */
+  hostWrite(byte) {
+    this.hostByte = byte & 0xff;
+    return byte;
+  }
+
+  sharedWord(shared, dspAddr) {
+    const i = (dspAddr - DSP_SHARED_BASE) * 2;
+    return ((shared[i] << 8) | shared[i + 1]) >>> 0;
+  }
+
+  sharedByte(shared, dspAddr) {
+    return shared[(dspAddr - DSP_SHARED_BASE) * 2] | 0;
+  }
+
+  setReg(addr, value) {
+    this.voodoo.set(addr, value >>> 0);
+    this.regWrites += 1;
+  }
+
+  /**
+   * Walk the list the host left in `shared` (the DSP's bank, i.e. the half the PowerPC is not
+   * looking at - `konppc` gives the DSP `bank ^ 1`). Returns a report; throws on an index this
+   * port has no handler for, naming the address, rather than skipping it.
+   */
+  walk(shared, start = DSP_SHARED_BASE) {
+    this.walks += 1;
+    let i4 = start;
+    const words = [];
+    const read = () => {
+      const w = this.sharedWord(shared, i4);
+      words.push(w);
+      i4 += 1;
+      return w;
+    };
+
+    let index = read();
+    // `0x200A0`: `R0 = DM(I4, M1)`, `I0 = R0`; the entry also writes `0x2400048 = R8 + 1` and
+    // `0x2821F = R8` in the delay slot of its jump.
+    this.setReg(VOODOO_REG_BASE + 0x48, 1);
+    this.dm.set(0x2821f, 0);
+
+    for (;;) {
+      const handler = HANDLERS.get(index & 0xffff);
+      if (handler === undefined) {
+        throw new Error(
+          `sharc: index 0x${(index & 0xffff).toString(16)} at 0x${(i4 - 1).toString(16)} has no ported handler`,
+        );
+      }
+      this.records += 1;
+      this.trace.push({ at: i4 - 1, index: index & 0xffff, handler });
+
+      if (handler === 0x200aa) {
+        return this.finish(i4);
+      }
+      if (handler === 0x20122) {
+        // 0x20122-0x20127: one word, the next index; `DM(0x0240004A) = R1` with R1 = 0.
+        this.setReg(VOODOO_REG_BASE + 0x4a, 0);
+        index = read();
+        continue;
+      }
+      if (handler === 0x2012a) {
+        // 0x2012A: six words then the next index.
+        const w0 = read();
+        const w1 = read();
+        const w2 = read();
+        const w3 = read();
+        const w4 = read();
+        const w5 = read();
+        index = read();
+        const sext = (v) => (v & 0x8000 ? v | 0xffff0000 : v) >>> 0;
+        // 0x20158-0x20161: M6 = w0, M7 = w1, I1 = w2, I2 = w3; the `0xFE45` pair is -443.
+        this.dm.set(0x28220, sext(w4));
+        this.dm.set(0x28221, sext(w5));
+        // The two words are `(M6 + I1, M6 - I1)` and `(M7 + I2, M7 - I2)`. Their packing was not
+        // traced (boot-handshake.md §68.3), so the pair is kept as the pair.
+        this.setReg(VOODOO_REG_BASE + 0x46, ((w0 + w2) << 16 | (w0 - w2)) >>> 0);
+        this.setReg(VOODOO_REG_BASE + 0x47, ((w1 + w3) << 16 | (w1 - w3)) >>> 0);
+        continue;
+      }
+      if (handler === 0x2010f) {
+        // 0x2010F-0x20117: three 32-bit values, a 16-bit one, the next index.
+        const w0 = read();
+        const w1 = read();
+        const w2 = read();
+        const w3 = read();
+        const w4 = read();
+        const w5 = read();
+        const w6 = read();
+        index = read();
+        const p1 = ((w0 << 16) | w1) >>> 0;
+        const p3 = ((w3 << 16) | w4) >>> 0;
+        const p4 = ((w5 << 16) | w6) >>> 0;
+        // 0x2011B-0x20120 write 0x44 = p3, 0x52 = p1, 0x4C = p2, 0x49 = 0, and the delay slots
+        // overwrite 0x4C with 0 and 0x44 with p4.
+        this.setReg(VOODOO_REG_BASE + 0x44, p3);
+        this.setReg(VOODOO_REG_BASE + 0x52, p1);
+        this.setReg(VOODOO_REG_BASE + 0x4c, w2);
+        this.setReg(VOODOO_REG_BASE + 0x49, 0);
+        this.setReg(VOODOO_REG_BASE + 0x4c, 0);
+        this.setReg(VOODOO_REG_BASE + 0x44, p4);
+        continue;
+      }
+      if (handler === 0x207f6) {
+        // 0x207F9-0x2080B: the 14-word tile record.
+        const w0 = read();
+        const w1 = read();
+        const w2 = read();
+        const w3 = read();
+        const w4 = read();
+        const w5 = read();
+        const w6 = read();
+        const w7 = read();
+        const w8 = read();
+        const w9 = read();
+        const w10 = read();
+        const w11 = read();
+        const w12 = read();
+        index = read();
+        const p1 = ((w0 << 16) | w1) >>> 0;
+        const p2 = ((w2 << 16) | w3) >>> 0;
+        const p3 = ((w4 << 16) | w5) >>> 0;
+        const src = (CG_ROM_BASE + (((w6 << 16) | w7) >>> 0)) >>> 0;
+        const dst = ((w8 << 16) | w9) >>> 0;
+        const stride = w10 & 0xff;
+        const width = (w11 & 0xff) + 1; // `R3 = FEXT 0:8` then `R3 = R3 + 1` at 0x2080C
+        const height = (w11 >> 8) & 0xff; // `R0 = FEXT 8:8` at 0x2080B
+        const format = w12 & 0xffff;
+        // 0x20801-0x20803: the three parameters to the VRAM window at 0x24802C0.
+        this.vram.set(VRAM_BASE + 0x2c0, p1);
+        this.vram.set(VRAM_BASE + 0x2c1, p2);
+        this.vram.set(VRAM_BASE + 0x2c3, p3);
+        this.tileRecords += 1;
+        // 0x20811-0x2081B: the byte path copies `height` rows of `width` pixels, each row
+        // `M7 = 0x80` words further on, each pixel `M6 = stride` words apart. The source is the
+        // CG ROM, which is not in this repository, so the copy moves zeros and is counted.
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            const at = (dst + y * 0x80 + x * Math.max(1, stride)) >>> 0;
+            this.vram.set(VRAM_BASE + (at & 0xfffff), 0);
+          }
+        }
+        this.pixelsCopied += width * height;
+        this.trace[this.trace.length - 1].record = { src, dst, stride, width, height, format };
+        continue;
+      }
+      throw new Error(`sharc: handler 0x${handler.toString(16)} is not ported`);
+    }
+  }
+
+  /** 0x200AA-0x200D5: the idle handler. `DM(0x407FF2) = 0xEEE0`, the sync helper, eight words
+   *  from `0x2480053` into `0x400012` and the status word into `0x400010`, then `RTI (DB)`. */
+  finish(i4) {
+    this.dm.set(0x407ff2, 0xeee0);
+    this.dm.set(0x400010, this.status);
+    for (let i = 0; i < 8; i += 1) {
+      this.dm.set(0x400012 + i, this.vram.get(VRAM_BASE + 0x53 + i) || 0);
+    }
+    this.postStatus(true); // `BIT TOGGLE USTAT1 0x80` at 0x200D4
+    this.lastEnd = i4;
+    return {
+      records: this.records,
+      tileRecords: this.tileRecords,
+      pixelsCopied: this.pixelsCopied,
+      regWrites: this.regWrites,
+      end: i4,
+    };
+  }
+}
+
+export default SharcApp;

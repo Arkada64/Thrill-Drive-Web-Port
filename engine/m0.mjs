@@ -299,6 +299,7 @@ if (cgLog) {
 }
 console.log(`[m0] watched hits: ${[...hits.entries()].map(([a, n]) => `0x${a.toString(16)}x${n}`).join(' ') || 'none'}`);
 console.log(`[m0] sysreg port reads ${bus.reads7d00}, watchdog kicks ${bus.watchdogWrites}, LEDs 0x${bus.led.toString(16)}`);
+console.log(`[m0] DSP walk: ${bus.dspWalks} walk(s), ${bus.dspRecords} records, ${bus.dspTiles} tile records, ${bus.dspPixels} pixels${bus.dspWalkError ? `, first error: ${bus.dspWalkError}` : ''}`);
 console.log(`[m0] CG comm: ppc byte 0x${bus.cgPpcByte.toString(16)}, sharc byte 0x${bus.cgSharcByte.toString(16)}, dsp state 0x${bus.cgState.toString(16)}, shared bank ${bus.cgSharedBank}, dsp ${bus.cgDspReset ? 'held in reset' : 'released'}, irq lines ${bus.cgDspIrq0}/${bus.cgDspIrq1}, 3d ${bus.cgDsp3d ? 'enabled' : 'disabled'}`);
 console.log(`[m0] LAN board: ${bus.lanBytes} bytes uploaded, last byte 0x${bus.lanByte.toString(16)}, command 0x${bus.lanCommand.toString(16)}`);
 console.log(`[m0] unmapped reads: ${bus.top(bus.unmappedReads) || 'none'}`);

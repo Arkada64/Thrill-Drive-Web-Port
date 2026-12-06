@@ -6405,3 +6405,42 @@ prefix writers have filled `0x78000000`-`0x7800001F`. In the run above the curso
 applied by hand because the harness starts mid-frame; leaving the cursor where the script pass left
 it puts record 0 at `0x7800002C` and matches nothing. The absence of `0x5F`/`0x60` records in every
 dumped list is therefore a consequence of the reset, not evidence that the script never ran.
+
+## 70. The DSP application port: the list now has a consumer
+
+`engine/sharc.js` is the CG board's other half, ported from the image probe227 dumped from frame
+560 on (`dumps/p227-prog-2000.bin`, the application the host copies over the loader). It is a port
+of the routines, not an instruction interpreter: each handler is transcribed from its disassembly
+range, and every constant in it is the one the dumped instruction loads.
+
+Ported, by address:
+
+| range | what it is |
+|---|---|
+| `0x20098`-`0x200A9` | the walk entry: `I4 = 0x400000`, `R0 = DM(I4, M1)`, `I0 = R0`, `I14 = DM(0x28283, I0)`, `JUMP (M8, I14)` with `0x2400048 = 1` and `0x2821F = 0` in the delay slot |
+| `0x200AA`-`0x200D5` | index 0, the walk's end: `0xEEE0` to `0x407FF2`, the reply block to `0x400010`-`0x400033`, `RTI (DB)` |
+| `0x20122`-`0x20127` | index 2: one word, `0x240004A = 0` |
+| `0x2012A`-`0x20161` | index 3: six words, `M6 = w0`, `M7 = w1`, `I1 = w2`, `I2 = w3`, the `0xFE45` pair to `0x28220`, `0x2400046`/`0x2400047` |
+| `0x2010F`-`0x20121` | index 1: eight words, the three 32-bit values and the delay-slot overwrites |
+| `0x207F6`-`0x2084C` | index `0x42`: the 14-word tile record, `0x24802C0`-`0x24802C3`, the copy loops |
+| `0x2007D`-`0x20095` | the loader's bit-7 link test, `M0 = 0`, `I0 = 0x3400000`, `R14 = 0x80` |
+
+The dispatch table's entries are the six probe228 measured (`0x00` -> `0x200AA`, `0x01` ->
+`0x2010F`, `0x02` -> `0x20122`, `0x03` -> `0x2012A`, `0x42` -> `0x207F6`, `0x62` -> `0x20CBF`).
+Any other index throws with its address rather than being skipped, and the copy's source is the CG
+ROM, which is not in this repository: the tile loop counts pixels and writes zeros.
+
+**`engine/dsp-check.mjs` runs it over frame 611's own dump** (`dumps/p229-f0611.txt`) and matches:
+12 records, 8 tile records, 24 576 pixels, and every hand-read fact of §68.3/§68.4 - the
+`0x02`/`0x03`/`0x01` prefix ending at word `0x11`, `0x240004A = 0`, `0x2400044 = 0x0003467B`,
+`0x240004C`/`0x2400049`/`0x2400052` = 0, the `(M6 +/- I1)` pair, and the record at `0x40011B`
+decoding to source `0x36B456A`, destination `0x02608000`, stride 1, 64x64, format 0.
+
+**What it does not do yet.** `engine/bus.js` hands the port the bank the guest just finished on
+every flip (`consumeDspList`), and the first live list the engine produces begins with index
+`0x65` at `0x400000` - a record type the six measured handlers do not cover, so the walk stops
+there and the bus records `sharc: index 0x65 at 0x400000 has no ported handler`. Frame 611's list
+starts with index 2 instead, so the two lists are not the same frame's. Also still open: the
+mailbox byte the main loop's wait reads (the boot's protocol answers `0x80`/`0x00`, while probe214
+measured `0x0C` at `0x03400000` in the main loop), the `0x62` handler, the floating-point
+transform records, and DMA channel 6.

@@ -1,3 +1,5 @@
+import { SharcApp } from './sharc.js';
+
 /**
  * The bus the engine's first runs need: the game's own RAM, and the three stubs the boot requires.
  *
@@ -58,6 +60,16 @@ export class Bus {
     // (cgSharcByte). cgState is m_dsp_state, returned in bits 16-23 of the same read.
     this.cgPpcByte = 0;
     this.cgSharcByte = 0x82;
+    // The DSP half's consumer, ported from the uploaded application (engine/sharc.js). It runs when
+    // the guest flips the shared-RAM bank, over the half the DSP is about to look at - the list the
+    // guest finished writing before the flip. Errors are kept rather than thrown: a run must report
+    // an index this port has no handler for, not die inside a bus write.
+    this.sharc = new SharcApp();
+    this.dspWalks = 0;
+    this.dspRecords = 0;
+    this.dspTiles = 0;
+    this.dspPixels = 0;
+    this.dspWalkError = null;
     this.cgState = 0x80; // m_dsp_state at device_start
     this.cgSharedBank = 0; // m_dsp_shared_ram_bank, from bit 0 of a write at +0
     this.cgDspReset = true; // the DSP is held in reset until the guest releases it (bit 4 of a write at +0)
@@ -168,6 +180,28 @@ export class Bus {
     let s = 0;
     for (let i = 0; i < 0x1500 * 2; i += 2) s = (s + ((sh[b + i] << 8) | sh[b + i + 1])) >>> 0;
     return s;
+  }
+
+  // The DSP's half of the hand-off. `0x80009050` flips the bank after the guest has written the
+  // list into the window it was looking at, so the half the DSP now sees (`bank ^ 1`, konppc's
+  // `dsp_shared_ram_r_sharc`) is the one just finished. Handing it to the ported application
+  // consumes it: the walk advances the DSP's pointer, writes the Voodoo registers the records
+  // carry and copies its tile records. Errors are recorded, not thrown.
+  consumeDspList(bank) {
+    const half = (bank ^ 1) * 0x10000;
+    const first = (this.shared[half] << 8) | this.shared[half + 1];
+    if (first === 0) return; // nothing was written there
+    const view = this.shared.subarray(half, half + 0x10000);
+    try {
+      const report = this.sharc.walk(view);
+      this.dspWalks = this.sharc.walks;
+      this.dspRecords = this.sharc.records;
+      this.dspTiles = this.sharc.tileRecords;
+      this.dspPixels = this.sharc.pixelsCopied;
+      this.dspLastEnd = report.end;
+    } catch (err) {
+      if (!this.dspWalkError) this.dspWalkError = err.message;
+    }
   }
 
   // No method drives the SHARC-side byte from the board's side, deliberately. MAME's konppc.cpp writes
@@ -437,6 +471,7 @@ export class Bus {
       // the guest wakes the DSP (0x33 = assert IRQ0 around the mailbox byte, 0x31 = release it), the 3D flag
       // is konppc's output_3d_enabled(), and `dsp ... released` is this same bit 4.
       if (off === 0) {
+        if ((v & 1) !== this.cgSharedBank) this.consumeDspList(v & 1);
         this.cgSharedBank = v & 1;
         this.cgDspIrq0 = (v >> 1) & 1;
         this.cgDspIrq1 = (v >> 2) & 1;
