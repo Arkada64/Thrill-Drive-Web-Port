@@ -5935,3 +5935,199 @@ from watching the host write it.
 - The 17-word prefix is the same at all six dumped frames; whether the host ever sends a
   different one is not measured.
 - The `0x2010F` record's four 32-bit values are recorded only by destination.
+
+## 69. The host half: the guest code that writes the list at `0x400000`
+
+§68 mapped the reader. This section names the PowerPC routines that write the same bytes, and
+proves them by running those routines in the engine and comparing the result with the DSP's own
+dump. The chain, measured end to end:
+
+```
+frame interrupt
+  0x80008F78 / 0x80009050   cursor := 0x78000000
+  0x800020A8               prefix word 0   = 0x0002
+  0x8000F908               prefix words 1-7
+  0x80008F9C               prefix words 8-15
+  0x8007E134 / 0x8007E344  texture streamer: per set entry
+    0x80007530             packed parameter split            (the 0x42 wrapper)
+      0x80006CA8           14-halfword tile record, cursor += 0x1C
+```
+
+### 69.1 The probe dump's addresses are mislabelled: read rows, not labels
+
+`probe229.lua`'s `dump()` writes eight halfwords per line but advances the printed label by eight
+*bytes* (lines 82-85), so from the second line on the label is wrong while the content is
+contiguous: 16 bytes per u16 row, 32 bytes per u32 row. Read as rows, the frame-611 head is:
+
+| bytes | content |
+|---|---|
+| `0x400000`-`0x40001F` | `0002 0003 0100 00C0 0100 00C0 FE45 FE45 0001 0000 0000 FFFF 0003 467B 0003 467B` |
+| `0x400020`- | `0042` then thirteen halfwords, at stride `0x1C` |
+
+The first tile index is at `0x400020`, not `0x400010`, and the records step `0x40003C`,
+`0x400058`, `0x400074`, ... This is consistent with §68 (its "word `0x10`" is byte `0x20`, and
+its 17-word prefix counts the first index word), and it corrects the address printed in §68.4:
+the record whose index is `0x0042` is at `0x40011A`, not `0x40011B`.
+
+### 69.2 The prefix: four writers, word for word
+
+The write cursor is the channel's: `[[r2+8]]` is a channel block, `[channel+0x18]` its list
+cursor, `[channel+0x10]` the source-path word the record header derives from.
+
+| halfword | value | writer |
+|---|---|---|
+| 0 | `0x0002` | `0x800020A8` |
+| 1-7 | `0003 0100 00C0 0100 00C0 FE45 FE45` | `0x8000F908`, called from `0x800020C8` |
+| 8-15 | `0001 0000 0000 FFFF 0003 467B 0003 467B` | `0x80008F9C` |
+
+- **Word 0.** `0x800020A4` `li r7,2`; `0x800020A8` `lwz r3,0x18(r4)` (the cursor), `addic
+  r6,r3,2`, `stw r6,0x18(r4)`, `sth r7,0(r3)`. One halfword, cursor `+2`.
+- **Words 1-7.** `0x8000F908` takes `lwz r3,0x18(r4)` as the cursor and, when `[[r2+4]+0x3C]` is
+  zero, stores `0x0003` (`r6=3`), `0x0100` at `+2`/`+6`, `0x00C0` at `+4`/`+8` and `0xFE45` (from
+  `lis r0,1` / `addic r0,r0,-0x1BB`) at `+0xA`/`+0xC`, ending with `addic r5,r3,0xE` / `stw
+  r5,0x18(r4)` (`0x8000F948`-`0x8000F958`). The other arm at `0x8000F964` writes `0x01BB` where
+  this one writes `0xFE45`; the dumped frames take the zero arm.
+- **Words 8-15.** `0x80008F9C`: `sth r6,0(r8)` = `0x0001`, `0x0000` twice (`r3=0`), `0xFFFF` at
+  `+6`, then `r11 = ([channel+0x10] & ~0x600) | 0x600` — `0x80008FD0` `rlwinm r11,r0,0,0x17,0x14`
+  with `0x80008FE0`/`0x80008FF4` `ori 0x400`/`ori 0x200` on the two compare results — which is
+  `0x3467B` for the dumped `[channel+0x10] = 0x3467B`. It is stored high halfword at `+8` and
+  `+0xC` and low halfword at `+0xA` and `+0xE` (`0x8000901C`-`0x80009030`), leaving the cursor at
+  `+0x10`.
+
+The area starts at `0x78000000` because two helpers move the cursor there: `0x80008F78` (`lis
+r0,0x7800` / `stw r0,0x18(r3)`) and `0x80009050`, which also clears the word at the old cursor
+(`sth r0,0(r6)`) before `stw r4,0x18(r3)` with `r4 = 0x78000000`. That is the same cursor the
+record emitter advances, so prefix and records are one buffer written by one cursor, which is why
+§68's reply writes land on top of it.
+
+### 69.3 The tile records: `0x8007E134` → `0x80007530` → `0x80006CA8`
+
+The streamer is the frame-time texture uploader. Its state is `[[r2+0x96C]] = 0x803E5E2C`
+(`0x8007E13C`); `[r29+0xB8]` is a set index, `[r29+0xF4]` the current 12-byte entry, and
+`r31 = [r29 + 0x4C + 4*[r29+0xB8]]` a per-slot byte offset added to the destination. Its loop:
+
+```
+0x8007E190  lwz r3, 0xf4(r29)      ; current entry
+0x8007E194  lwz r3, 0(r3)          ; its src word
+0x8007E198  cmpwi r3, -1           ; 0xFFFFFFFF ends the set
+0x8007E1A4  bl  0x80008F50         ; free space = 0x78010000 - cursor
+0x8007E1A8  cmplw r3, r30          ; must be >= 0x9800 (0x10000 - 0x6800)
+0x8007E1B4  lwz r3, 0xf4(r29)
+0x8007E1B8  lwz r4, 4(r3)          ; dst
+0x8007E1BC  lwz r5, 8(r3)          ; param
+0x8007E1C0  addc r4, r4, r31       ; dst + slot offset
+0x8007E1C4  lwz r3, 0(r3)          ; src
+0x8007E1C8  bl  0x80007530
+0x8007E1D0  addic r3, r3, 0xC      ; next entry
+0x8007E1D4  stw  r3, 0xf4(r29)
+```
+
+so the three arguments are exactly the entry's three words in order. A second copy of the same
+loop at `0x8007E344` makes the identical call at `0x8007E3BC` and waits for the mailbox
+(`0x800090A8`) after the set; it is called from `0x8007DCC4` and `0x8007EA70`. The first copy is
+called once, from `0x8007EAE4`. `0x8000C30C` is called three times per iteration (before the free
+space check, before the emit and after it); it has no catalogue entry and its purpose is not
+established.
+
+`0x80007530` splits the packed parameter (`r7=(p>>1)&3`, `r8=p&7`, `r9=(p>>4)&0xF`,
+`r10=(p>>8)&0xF`, stack `=(p>>3)&3`) and calls the command emitter `0x80006CA8` by way of
+`0x80007578`. The emitter writes the record through `[channel+0x18]` and returns with the cursor
+`0x1C` further on (161 instructions for one record, measured), so the next record's `0x0042` lands
+immediately after the fourteen halfwords. That is why §68.4 sees a next index of `0x0042` at the
+end of the fourteen words it reads: the word belongs to the following record, and the emitter's own
+thirteenth field is `0`.
+
+The same emitter writes the `0x44` and `0x46` commands (its other live callers are `0x80007408`
+and `0x800074C0`), and three `0x42` wrappers at `0x80008C44`, `0x80008D00` and `0x80008DB8` have
+no caller and no pointer anywhere in the 4 MB image, so they are dead code in this build.
+
+### 69.4 The arguments are the texture set table at `0x80208D20`
+
+The set pointer array is `[[r2+0x990]] = 0x80204838`, indexed by `[r29+0xB8]`; entry 26 of it is
+`0x80208D20`, the set the dumped records come from. Its entries are twelve bytes `[src, dst,
+param]`, fifty of them, terminated by `0xFFFFFFFF` at entry 50 (so the set spans `0x80208D20` to
+`0x80208E77`, and a full list would run `0x400020`-`0x400598`). The first eight:
+
+| entry | src | dst | param |
+|---|---|---|---|
+| 0 | `000A854A` | `001C0000` | `0000A200` |
+| 1 | `000A8D4A` | `001C0000` | `0000A280` |
+| 2 | `000A954A` | `001C2000` | `0000A200` |
+| 3 | `000A9D4A` | `001C2000` | `0000A184` |
+| 4 | `000AAD4A` | `001C4000` | `0000A104` |
+| 5 | `000ABD4A` | `001C6000` | `0000A280` |
+| 6 | `000AC54A` | `001C8000` | `0000A104` |
+| 7 | `000AD54A` | `001C8000` | `0000A184` |
+
+and these are the first eight records' sources and destinations in order, which is the source
+column matching the measured `+0x8` field that §68 already noted without a writer for.
+
+### 69.5 The proof: the guest code, run, reproduces the dump
+
+Loading the same 4 MB image into the engine and calling the wrapper with one table entry's three
+words emits that entry's record. One record is 161 instructions and the stop condition is the
+return through `LR`:
+
+```js
+const bus = new Bus({ ram: readFileSync('tools/mame0289/dumps/ram.bin'), nvram: null, ready: true, prgrom: null });
+const cpu = new PPC403(bus);
+bus.write32(0x80247AA4 + 8, 0x80250350);        // [r2+8] -> channel block
+bus.write32(0x80250350, 0x8025030C);             // [channel] -> descriptor
+bus.write32(0x8025030C + 0x10, 0x0003467B);      // [channel+0x10]
+bus.write32(0x8025030C + 0x18, 0x78000000);      // cursor
+cpu.setR(1, 0x803FFF00); cpu.setR(2, 0x80247AA4);
+cpu.setR(3, 0x000A854A); cpu.setR(4, 0x001C0000); cpu.setR(5, 0x0000A200);
+cpu.pc = 0x80007530; cpu.lr = 0xDEADBEEF;
+while (cpu.pc !== 0xDEADBEEF) cpu.step();        // read 28 bytes at 0x78000000
+```
+
+Results, against `p229-f0611.txt`:
+
+| entry | emitted halfwords `0x0042` + 13 | dump |
+|---|---|---|
+| 0 | `0042 0000 0A00 0000 0208 0003 3000 000A 854A 0261 0000 0001 203F 0000` | `0x400020`, identical |
+| 3 | `0042 0000 0A00 0030 0104 0007 6400 000A 9D4A 0260 8000 0001 403F 0000` | `0x400074`, identical |
+
+All eight head records and all eight records inside the dump's second window reproduce exactly.
+Sixteen of the set's fifty entries emit a record that appears verbatim in the dumped bytes; the
+other thirty-four fall outside the two windows the probe dumped (`0x400000`-`0x400080` and
+`0x400113`-`0x400193`), and no record inside those windows is left unexplained. The emitted field
+mapping, from the runs rather than from reading the instructions:
+
+| halfwords | field | entry-0 value | §68.4 row |
+|---|---|---|---|
+| 1-2 | first parameter | `0000 0A00` | 0-1 |
+| 3-4 | second parameter | `0000 0208` | 2-3 |
+| 5-6 | third parameter | `0003 3000` | 4-5 |
+| 7-8 | CG ROM source | `000A 854A` | 6-7 |
+| 9-10 | VRAM destination | `0261 0000` | 8-9 |
+| 11 | pixel stride | `0001` | 10 |
+| 12 | width/height | `203F` | 11 |
+| 13 | format | `0000` | 12 |
+
+The values follow the packed `param` directly: `0xA200` gives `0x0A00`/`0x0208`/`0x3000` with
+destination `0x02610000` and 32x32; `0xA184` gives `0x0A00`/`0x0030`+`0x0104`/`0x6400` with
+destination `0x02608000` and 64x64. What those bit fields *mean* is still not established; the
+inputs are the table's words and the outputs are the record's.
+
+### 69.6 What this settles, and what it does not
+
+Settled, byte for byte against the DSP's dump: the four prefix writers and their words; the record
+emitter and the wrapper that feeds it; the table the arguments come from; the stride and the
+cursor. Both ends of the packet chain are now mapped: `0x8007E134`/`0x8007E344` write what
+`0x207F6` reads.
+
+Not settled:
+
+- Which of the two streamer copies produced frame 611. Both pass the same three words; only
+  `0x8007E344` has callers.
+- The per-slot destination offset `r31`: it was zero for every fitted record (the fit used the
+  table's `dst` unchanged), and which slots use a nonzero offset is not measured.
+- `0x8000C30C`, called around each emit: no catalogue entry, purpose unknown.
+- How often the streamer runs, and whether the whole list is rebuilt every frame. §63/§66's write
+traps on `0x78000000` counted nothing, so the frame-to-frame order of these writes is inferred
+  from the code, not observed.
+- The meaning of the record's three parameters, and of the prefix constants `0x0002`, `0xFE45`
+  (`0x10000-0x1BB`) and `0x3467B`.
+- §68's walk pointers reach record 63, beyond this set's fifty entries, so a list carries more
+  than one set; the other sets' tables were not fitted.
