@@ -391,8 +391,9 @@ releases), so from the flip on, the disk-side reads through the window come from
 write. Our stand-in for the DSP has to follow each code path's own order: the two command senders post
 the mailbox byte *first* and flip the bank one store later (`0x80006264`, then `0x80006274`), so their
 block is still in the PPC's half when it is read, while the 0x80-byte checksum loop at `0x8000642C` runs
-after the flip and its sum must come from the other half. With both modelled as the code has them, the
-boot is unchanged: `0x800022B4`, 73 interrupts, 58,980 LAN bytes, the same main-loop pass count.
+after the flip and its sum must come from the other half. With both modelled as the code has them, the boot is unchanged: `0x800022B4`, 73 interrupts, 58,980 LAN bytes, the same main-loop pass count.
+(73 was that state's count, because the frame handler still blocked on the unanswered mailbox; with the
+SHARC's own answer it takes 219 interrupts and commits a list each frame.)
 
 That also settles what probes 221-226 could not see. The writes `probe222` never caught are the SHARC's,
 made into konppc's state rather than through the PPC's program space, so a program-space tap cannot count
@@ -416,8 +417,9 @@ What that blocks is precise. The guest reaches the loop and takes the frame inte
 over 40M steps, with `[0x80250034]` stepping once per interrupt, the rate MAME shows - but the first CG send
 after the loop starts waits at `0x8007E964` (`bl 0x800090A8` until the mailbox agrees with the tag at
 `[channel+0x24]` in bits 6-7), and with the byte left at the boot's `0x80` against a tag of `0x00` it never
-agrees. The run therefore parks in that wait: the main loop's own pass count stops at 158,253, the profile
-is 1.13M passes of the predicate at `0x800065B0` over 40M steps, and the guest never sends another message.
+agrees. The run accordingly parked in that wait: the main loop's own pass count stopped at 158,253, the
+profile was 1.13M passes of the predicate at `0x800065B0` over 40M steps, and the guest never sent another
+message.
 Everything past that send - whatever the game asks of the CG board in response - is unreachable until the
 byte's real behaviour is measured. (This paragraph records the state before it was: the byte is now the
 ported SHARC end handler's own answer, the run no longer parks, and the list is committed every frame -
