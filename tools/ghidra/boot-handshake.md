@@ -535,11 +535,21 @@ taken while the DSP was still held in reset and the third was on the boundary. S
 | 28 | 700 | 2003C | 0 | 1000 | 0183 | 13488 |
 | 28 | 1000 | 20815 | 2 | 1000 | 0183 | 13488 |
 | 28 | 1500 | 2003C | 0 | 1000 | 0183 | 13810 |
-| 29 | 1000 | dump saved | - | 1000 | 0183 | 14290 (of 32768) |
+| 29 | 1000 | dump saved (does not disassemble - see below) | - | 1000 | 0183 | 14290 (of 32768) |
 
 So the DSP is released between frames 400 and 700, receives a full program, and is executing by
 frame 1000 (PC `0x20815` with a two-deep call stack, interrupts unmasked: `IMASK=0x0183`,
-`MODE1=0x1000`). `dumps/p29_prog.bin` is that program, 64 KB from `0x20000`.
+`MODE1=0x1000`). `probe29` saved that program to `dumps/p29_prog.bin`, 64 KB from `0x20000`.
+
+**That file is unusable as code, and the row above means only that a dump was taken.** Measured with
+MAME's own `unidasm -arch sharc` in all five plausible word layouts (8 bytes as dumped, 6 bytes with
+either pad half dropped, and both byte-swapped): 4,787 of the 8,192 words decode as `NOP` and 1,682 do
+not decode at all, and the `0x20086` window - `R1 = DM(0x00,I0)` / `R1 = BTGL R1 BY 7` /
+`DM(I0,M0) = R1` - comes out as `??? (COMPUTE)`. It is the packing `probe198` flagged: a `read_range`
+dump packs differently from a word-wise `read_u64`. **The only verified disassembly of this program is
+`probe199`'s page, `0x20000`-`0x203FF`, read word by word** - its `0x20086`-`0x20095` link test is the
+mirror of the PowerPC's `0x80004590` exchange, which is what makes the decode trustworthy. Any image
+work starts from a re-dump in that format; the 64 KB file stays as raw evidence, not as code.
 
 **Where the program comes from.** `adsp21062_device::device_reset()` in BOOT_MODE_EPROM (the mode
 `hornet_state::hornet` selects) starts DMA channel 6 immediately:
@@ -594,7 +604,9 @@ interrupt work and returns to the loop, but never produces a display list.
    opposite-bank halfword view, all transcribed from `konppc.cpp`. It is wired into the bus map in
    `sysreg.js`, so `0x78000000-0x7800FFFF` and `0x780C0000-0x780C0003` now answer.
 3. Run the SHARC. The EPROM boot DMA plus the interpreter is the smallest thing that can execute
-   `dumps/p29_prog.bin`; without it the geometry stage cannot be reproduced even once the host
+   the program, but the image comes first: `dumps/p29_prog.bin` does not disassemble (§12), so a
+   word-wise dump in `probe199`'s format is the starting point and its `0x20000`-`0x203FF` page is
+   the check. Without the interpreter the geometry stage cannot be reproduced even once the host
    starts sending work.
 
 ## 13. Why the CG board never gets work: the coin experiment (probes 31-39)
@@ -1331,8 +1343,8 @@ In dependency order. Nothing here exists yet.
 3. **The CG board side of shared RAM.** `cgboard.js` models 128 KB, the comm register and the boot
    protocol (§12). It needs the bank select (`comm` bit 24, `m_cg_view`), the list cursor handshake
    and the 0x80000-offset translation the bridge performs.
-4. **DSP execution, or its equivalent.** Either an ADSP-21062 interpreter running the firmware from
-   `dumps/p29_prog.bin` with the SHARC map above (program 0x20000, shared/dataram/comm/PCI/ROM
+4. **DSP execution, or its equivalent.** Either an ADSP-21062 interpreter running the firmware (re-dumped word-wise in `probe199`'s format, because `dumps/p29_prog.bin` does not
+   disassemble - §12) with the SHARC map above (program 0x20000, shared/dataram/comm/PCI/ROM
    windows, DMA channel 6 boot, IRQ0/IRQ1, `write_stall`), or a reimplementation of what the firmware
    does with the list - which is not yet characterised beyond "reads via `I4`, addresses the
    aperture via `I0`/`I1`". This is the largest unknown in the whole port: without it nothing
