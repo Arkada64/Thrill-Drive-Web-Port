@@ -578,12 +578,35 @@ filled. The host controls the DSP through the comm register at `0x780C0000-3`
 and reads return `m_dsp_comm_sharc[offset] | (m_dsp_state << 16)`, i.e. a status byte in bits 16-23.
 The 7 comm writes the boot makes are this register - the release is among them.
 
-**Not yet explained:** shared RAM at frame 1200 holds 6,535 non-zero words, but its first words
-(`00020003 010000C0 010000C0 F5D9F5D9 ...`, which look like vertex/display-list data for the
-Voodoo) do not match the program's first words (`650D1213 CC008100 01000000 ...`). So the loader
-copy either happened earlier and was overwritten, or the program arrives by another route (the
-banked CG ROM at DSP `0x3600000`, which is the 2 MB `cgrom1` image). `probe28`'s write tap on
-program space also counted zero stores, which points at the DSP's own DMA rather than host writes.
+**Where the rest of the program comes from: measured (probe227).** The bootstrap's own code says it.
+`0x20007`-`0x20017` is a loader: `I1 = 0x00400000` - the shared RAM behind the host's `0x78000000`
+window - then three halfwords read as a header (destination program address into `R8`, word count
+into `R4`), two more halfwords per instruction assembled through `PX1`/`PX2` and stored with
+`PM(I15, M9) = PX`, ending in `JUMP (M8, I15)` to the entry it just loaded. The register trace
+agrees: while the image grows the DSP's `I1` runs `0x400000` -> `0x407743` and `I15` `0x20040` ->
+`0x25000`. So the host authors the first `0x100` words and **stages the rest in shared RAM for the
+DSP to copy into its own program memory**; the banked CG ROM at `0x3600000` is not involved, and the
+earlier candidate for that route is ruled out by the loader's own constant.
+
+That also settles what "the program" is, because the window holds two different images. probe227
+dumped `0x20000`-`0x2FFFF` word by word (`probe199`'s method) at four frames:
+
+| frame | nonzero words | what is in the window |
+|---|---|---|
+| 490 | 1,627 | the loader: link test at `0x20086`, checksum at `0x20096`, pages `0x28000`/`0x28400` |
+| 560 | 21,104 | the application, copied over it: `0x20086` is now `0x60FE08000000` |
+| 700 | 35,230 | application, `0x2B400`-`0x2C400` filled in |
+| 2000 | 40,514 | settled |
+
+The loader's destination starts at `0x20040`, which is exactly why the link test disappears: the
+application is copied over the bootstrap's own upper half. `probe199`'s page is the verified decode
+of the loader stage; the application stage is verified by the same method (probe227) from frame 560
+on, and `probe29`'s 64 KB dump was neither - a `read_range` snapshot at frame 1000 that does not
+decode at all (§12, opening).
+
+The entry at `0x2004F` additionally programs DMA channel 6 (`DM(0x40)`=`0x100`, `0x41`=1,
+`0x42`=`0x280`; `DM(0x45)`=`0x00400600`, `0x46`=1, `0x47`=`0xF00`) and raises `IMASK = 0x10000`. The
+program copy is the loop above, not that transfer; what the transfer moves is not established.
 
 **What the host does after boot.** Nothing reaches the CG board: over frames 800-1000 there were
 0 shared reads, 0 shared writes and 0 comm reads, against 7 comm writes total (all at boot). The
