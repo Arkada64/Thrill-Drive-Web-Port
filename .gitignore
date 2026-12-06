@@ -10,6 +10,9 @@
 /tools/mame0289/*
 !/tools/mame0289/*.lua
 !/tools/mame0289/*.log
+# ...except the probes' run logs, which are the machine's own output and stay local
+/tools/mame0289/run*.log
+run*.log
 !/tools/mame0289/README.md
 !/tools/mame0289/debug-capture.md
 /tools/ghidra/ghidra_12.2_PUBLIC/

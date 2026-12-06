@@ -20,7 +20,8 @@ data.
 **Verified.** The port's 2D renderer reproduces MAME's own frame at frame 420 with **0 differing
 pixels** (`node tools/compare-frame.mjs`), and the boot console and its RTC line match
 (`verify-frame`, `verify-console`). Those checks need a MAME dump of the frame, which is why the
-fixtures are not committed.
+fixtures are not committed. The probes' own output is not committed either: a `run*.log` name in the
+notes (`run78.log`, `run126.log`, ...) cites a file that stays on the machine that ran MAME.
 
 **Working.** `engine/` executes the game's PowerPC code. It reproduces the measured boot stall:
 

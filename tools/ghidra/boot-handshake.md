@@ -5816,6 +5816,10 @@ mask.
   `0x24ACE`, `0x24AF2`) lie outside the reached set.
 - Re-derive with `tools/mame0289/dsp-map.py` (commands in its docstring); the dump and the
   disassembly text stay local.
+- Probe run logs (`tools/mame0289/run*.log`) stay local too, and are gitignored: where a section
+  names one - `run78.log`, `run102.log`, `run113.log`-`run115.log`, `run126.log`, `run131.log` -
+  that is a file on the machine that ran MAME, not something in this repository. The probe script
+  that prints it is committed.
 
 ## 68. The command packet in shared RAM (probe229)
 
