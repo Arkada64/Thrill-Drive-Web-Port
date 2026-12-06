@@ -6256,6 +6256,6 @@ What this settles: for frame 611 the list is set 26 (records 0-49) followed by s
 50-78), the order is carried by the halfword sequence at `[r29+0x14]`, the consumer of that
 sequence is `0x8007E1EC`, the appender is `0x8007E4E0`, and the per-slot offset is zero for both
 sets. What it does not: the records handed to `0x8007E4E0` were not dumped, so that the two
-appends used the type-0 arm (the only one that yields index 26/7 with offset 0) is inferred from
-the arm's code, not observed; and the two coverage gaps still leave 15 records inside the list
-unchecked.
+appends used the type-0 arm - the one that takes its index straight from the record and leaves the
+offset slot at zero - is inferred from the arm's code, not observed; and the two coverage gaps
+still leave 15 records inside the list unchecked.
