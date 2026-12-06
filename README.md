@@ -37,10 +37,12 @@ $ node engine/m0.mjs
 machine's, not constructed. `node engine/m0.mjs --ready` releases the poll at `0x800A715C`.
 
 **Working.** The full boot chain to the main loop at `0x800022B4`, and the loop itself with the board's
-per-frame interrupt (`M0_AFTER=<n>`, see *Running the main loop* below). Not yet: anything the game does
-through that loop - the guest's first CG send after entering it never completes, because the mailbox byte
-that send waits on is written only by the board's SHARC in MAME and this engine does not run the SHARC
-(same section), so the frame interrupt runs and everything past that wait does not.
+per-frame interrupt (`M0_AFTER=<n>`, see *Running the main loop* below). The guest's CG send after
+entering it completes, since the mailbox answer is now the ported SHARC end handler's byte, so the frame
+handler commits a list every frame and the ported walk consumes it (22 records, stopped at index `0x8`;
+*The mailbox byte is now the SHARC's own* below). Not yet: a frame's own list - the display script at
+`0x803E5E2C` is never installed, so those lists carry the 2D init's records - and anything the game
+draws from them.
 
 `probe163` now measures the init's entry state from MAME (a fetch tap on `0x80002184`):
 `cr=48000F21 lr=80000820 r1=803FFFC0 r2=80247AA4 r6=80000004 r7=00000040`, every other GPR zero.
