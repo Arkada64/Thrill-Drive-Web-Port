@@ -433,7 +433,9 @@ export class Bus {
       //   +3  the byte the SHARC reads at its port 0 (m_dsp_comm_ppc)
       // None of the control bits come back through this window, and the DSP is not run here, so they are
       // recorded rather than acted on - except the state bit, which the read side returns, and the bank,
-      // which selects half of the shared RAM below.
+      // which selects half of the shared RAM below. The rest are what the run reports: the IRQ lines are how
+      // the guest wakes the DSP (0x33 = assert IRQ0 around the mailbox byte, 0x31 = release it), the 3D flag
+      // is konppc's output_3d_enabled(), and `dsp ... released` is this same bit 4.
       if (off === 0) {
         this.cgSharedBank = v & 1;
         this.cgDspIrq0 = (v >> 1) & 1;
