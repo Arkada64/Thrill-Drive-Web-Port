@@ -6215,9 +6215,12 @@ append offset 0. The pair tables are what put a nonzero offset on a slot:
             [00000025 00010000] ...
 ```
 
-The caller's `0x8007DBB8` arm rolls a set back: it writes `0xFFFF` at the sequence position of the
-*current* index without incrementing, then calls `0x8007E2CC` and sets the state halfwords
-`[r29+0] = 3`, `[r29+2] = 1`.
+The caller's `0x8007DBB8` arm (opcode 9) does not roll anything back - it seals the sequence and
+arms the streamer. It writes `0xFFFF` at the sequence position of the *current* index (the
+terminator one past the last append, not a pop), calls `0x8007E2CC`, and sets the state halfwords
+`[r29+0] = 3`, `[r29+2] = 1`. `0x8007E2CC` is what hands the sequence to the streamer: it reads
+`[r3+0x14]` (sequence[0]), indexes `[[r2+0x990]]` with it, and stores the result to `[CH+0xF4]`
+together with `[CH+0x4C]` into `[CH+0xF8]` and 0 into `[CH+0xB8]`.
 
 **The run.** With the sequence `26, 7, 0xFFFF`, offsets 0, `[r29+0xF4] = 0x80208D20`, the cursor at
 `0x78000000`, and the descriptor's hardware byte matched so the mailbox helper returns 0:
@@ -6250,12 +6253,121 @@ and `verify-frame.mjs`, `verify-console.mjs` and `compare-frame.mjs` all still e
 Two controls, same harness: the sequence `26, 0xFFFF` emits 50 records and stops, so set 26 alone
 cannot explain the dump; the sequence `7, 26, 0xFFFF` also emits 79 records, but its record 50 is
 the bytes the dump has at record 21 (`000B 576A`, `0260 8000`), not the dump's record 50. The
-measured `0x400598` record is only produced with 26 first and 7 second.
+measured `0x400598` record is only produced with 26 first and 7 second. §69.8 replaces the
+hand-fed sequence with the guest code that produces it.
 
 What this settles: for frame 611 the list is set 26 (records 0-49) followed by set 7 (records
 50-78), the order is carried by the halfword sequence at `[r29+0x14]`, the consumer of that
 sequence is `0x8007E1EC`, the appender is `0x8007E4E0`, and the per-slot offset is zero for both
-sets. What it does not: the records handed to `0x8007E4E0` were not dumped, so that the two
-appends used the type-0 arm - the one that takes its index straight from the record and leaves the
-offset slot at zero - is inferred from the arm's code, not observed; and the two coverage gaps
-still leave 15 records inside the list unchecked.
+sets. The two coverage gaps still leave 15 records inside the list unchecked.
+
+### 69.8 Where those records live: the display script table at `0x80209828`
+
+The records the appender is fed are not built per frame and they were never dumped - they are a
+script table in the image, reached through one small-data pointer:
+
+- `[[r2+0x994]] = 0x80209828` (`0x80247AA4+0x994`, the word at `0x80248438`) holds 22 pointers,
+  resolving to ten distinct entry points: `0x80209880`, `0x80209A50`, `0x80209C10`, `0x80209DD0`,
+  `0x80209ED8`, `0x80209F28`, `0x80209F30`, `0x80209F48`, `0x80209F60`, `0x80209F80`. The record
+  area runs to `0x80209FE0`, where a table of {index, pointer} pairs begins; it starts at
+  `0x80209880`, just past the six-entry set table at `0x802097D8` whose terminator ends at
+  `0x80209824`.
+- A record is eight bytes: `+0` opcode, `+2` subcode, `+4` argument, `+6` zero.
+- `0x8007EB44` installs one: it clears 0x108 bytes of the channel block, stores the id at
+  `[CH+0xC4]`, `table[id]` at `[CH+0xC]`, zeroes `[CH+0xB8]`, `[CH+0]`-`[CH+6]`, `[CH+8]`,
+  `[CH+0x10]` and `[CH+0x12]`, and puts `0xFFFF` at `[CH+0x14]`.
+- `0x8007DAA8` executes one record per call: `r3` is the script base, the record is
+  `base + 8*[CH+8]`, and the opcode at `+0` picks an arm through the word table at `0x800AC910`
+  (offsets from `0x8007DA6C`). Every arm leaves `[CH+8]` one higher, and the return value says
+  whether the runner should call it again (the runner at `0x8007E9xx` loops at
+  `0x8007EB08`-`0x8007EB20`); a 0 ends the frame's pass and the next pass resumes at the next
+  record. That is why the sequence survives across frames.
+- opcode 8 → `0x8007DBA0` → `0x8007E4E0`, which dispatches on the *subcode* at `+2` through
+  `0x800AC8A0`; subcode 0 is `0x8007E520`, `lha r5,[record+4]` with offset 0 (§69.7's table).
+- opcode 7 → `0x8007DB88` → `0x8007E690(record, 7)`, which dispatches on the subcode too; its
+  subcode-0 arm `0x8007E6E0` writes the argument to `[CH+0xBA]` and `[CH+0xBC]` - a "current set"
+  field, not an append.
+- opcode 1 → `0x8007DB04` → `0x8007E950`, which writes a six-byte `0x5F`/`0x60` record at the list
+  cursor (`0x5F` when the subcode is below `0x200`, `0x60` with `0x200` subtracted otherwise).
+- opcode 9 → `0x8007DBB8`, the seal that terminates the sequence and arms the streamer (§69.7).
+
+**Which slot says 26 then 7.** Slot 7 (`0x80209ED8`) is the only one that appends those two:
+
+```
+80209ed8  0001 0000 0200    opcode 1, subcode 0,   argument 0x0200
+80209ee0  0001 0200 0E00    opcode 1, subcode 0x200
+80209ee8  0007 0000 001A    opcode 7, subcode 0,   argument 26  -> [CH+0xBA]
+80209ef0  0007 0000 0007    opcode 7, subcode 0,   argument 7
+80209ef8  0007 0000 0019    opcode 7, subcode 0,   argument 25
+80209f00  0008 0000 001A    opcode 8, subcode 0,   argument 26  -> append set 26
+80209f08  0008 0000 0007    opcode 8, subcode 0,   argument 7   -> append set 7
+80209f10  0009 0000 0000    opcode 9            -> seal + arm
+80209f18  0004 0001 0000    opcode 4
+80209f20  0005 0000 0000    opcode 5
+```
+
+The other slots' type-0 appends, read out of the same table:
+
+| slot | script | appends (opcode 8, subcode 0) |
+|---|---|---|
+| 0, 3, 4, 5 | `0x80209880` | 20, 25, 37, 46, 50, 51, 52, 55 |
+| 1 | `0x80209A50` | 49, 25, 37, 46, 50, 51, 53, 56 |
+| 2 | `0x80209C10` | 49, 25, 37, 46, 50, 51, 54, 57 |
+| 6 | `0x80209DD0` | 36 |
+| **7** | **`0x80209ED8`** | **26, 7** |
+| 8-15, 18, 19 | `0x80209F28` | none (the body is a single opcode `0x0A`) |
+| 16, 17, 20, 21 | `0x80209F30`, `0x80209F48`, `0x80209F60`, `0x80209F80` | none |
+
+No other slot produces 26 then 7, and no slot produces an append before them, so the dump's list
+pins slot 7 as the script that frame ran. What the dump cannot show is the id at `[CH+0xC4]`; the
+match is by the appends, not by reading that field.
+
+**Nothing in this build writes the scripts.** No instruction in the 4 MB image forms an address in
+`0x80209828`-`0x80209FE0` (searched for `lis 0x8020` + `addi`/`ori`, for the literal words, and
+for `bl`/`b` targets), and the only reference to the table is the small-data word at `0x80248438`,
+read once at `0x8007EB5C` in the installer. The record processor only reads through `[CH+0xC]`, and
+the installer only reads `table[id]`. Slot 7's records also appear nowhere else in the image, so
+this is not a copy of a table somewhere else: either the scripts are linked at these addresses or
+they were filled before this dump was taken, but nothing in the code that runs afterwards rewrites
+them. The "builder" of the per-frame command sequence is therefore the interpreter itself:
+`0x8007DAA8` per record, `0x8007E4E0` per append, `0x8007E2CC` at the seal.
+
+**The run, from the script bytes.** Channel block as `0x8007EB44` leaves it for id 7 (0x108 bytes
+zeroed, `[CH+0xC4] = 7`, `[CH+0xC] = 0x80209ED8`, `[CH+0x14] = 0xFFFF`), cursor at `0x78000020`
+behind the 16-halfword prefix, then:
+
+```js
+for (let i = 0; i < 10; i++) { cpu.setR(3, 0x80209ED8); cpu.lr = 0xDEADBEEF; cpu.pc = 0x8007DAA8; run(); }
+// sequence: 001A 0007 FFFF ; [CH+0xF4] = 0x80208D20 ; [CH+0xF8] = 0
+cpu.lr = 0xDEADBEEF; cpu.pc = 0x8007E134; run();   // the streamer
+```
+
+Per-record instruction counts are 147, 147, 147, 147, 147, 93, 93, 114, 37 and 31 - 1103 for the
+script pass - and the streamer then takes 19 472, 20 575 in all:
+
+| record | opcode/argument | returns | `[CH+8]` after | sequence `[CH+0x14..]` |
+|---|---|---|---|---|
+| 0 | 1 / `0x0200` | 1 | 1 | `FFFF` |
+| 1 | 1 / `0x0E00` | 1 | 2 | `FFFF` |
+| 2 | 7 / 26 | 0 | 3 | `FFFF` |
+| 3 | 7 / 7 | 0 | 4 | `FFFF` |
+| 4 | 7 / 25 | 0 | 5 | `FFFF` |
+| 5 | 8 / 26 | 1 | 6 | **`001A`** |
+| 6 | 8 / 7 | 1 | 7 | **`001A 0007`** |
+| 7 | 9 | 0 | 8 | **`001A 0007 FFFF`**, `[CH+0xF4] = 0x80208D20` |
+| 8 | 4 | 0 | 9 | unchanged |
+| 9 | 5 | 0 | 10 | unchanged |
+
+Then the streamer emits 79 records with the cursor ending at `0x780008C4`, and all 52 records the
+dumps cover are byte-identical - the same result §69.7 got from a hand-set sequence, now produced
+by running the script. Both the set index and the armed entry pointer come out of guest code:
+`[CH+0xF4] = 0x80208D20` is `0x8007E2CC` indexing `[[r2+0x990]]` with the sequence's first halfword.
+
+**One ordering detail the run makes explicit.** The interpreter's two opcode-1 records write twelve
+bytes of `0x5F`/`0x60` records at the cursor, and those bytes are not in the dump. The appends
+themselves write nothing to the list - they only extend the sequence - so the list is written by
+the *next* walk, after `0x80008F78`/`0x80009050` have put the cursor back at `0x78000000` and the
+prefix writers have filled `0x78000000`-`0x7800001F`. In the run above the cursor reset has to be
+applied by hand because the harness starts mid-frame; leaving the cursor where the script pass left
+it puts record 0 at `0x7800002C` and matches nothing. The absence of `0x5F`/`0x60` records in every
+dumped list is therefore a consequence of the reset, not evidence that the script never ran.
