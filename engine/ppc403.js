@@ -13,7 +13,9 @@
  *     held at bit 31 of the word).
  *   - `pc` is always the address of the *next* instruction: `step()` fetches at `pc`, advances four
  *     bytes, then executes, so branches compute `(pc - 4) + displacement` exactly as the ISA does.
- *   - No MSR/exception model: the image runs with translation off, so addresses are physical.
+ *   - Translation is off, so addresses are physical. The only exception modelled is the external interrupt:
+ *     MSR[EE], SRR0/SRR1 and EVPR, with the 0x500 vector and `rfi`. Neither the image nor the board's
+ *     handler needs any other exception yet, and an unexpected one should surface as a named gap.
  */
 
 const SPR_LR = 8;
@@ -25,6 +27,21 @@ const SPR_XER = 1;
 const SPR_TBL = 989;
 const SPR_TBU = 988;
 const SPR_PVR = 287;
+const SPR_SRR0 = 26;
+const SPR_SRR1 = 27;
+// EVPR is SPR 982 on this part, measured rather than assumed: the reset stub at 0x80000088 computes its own
+// address (`bl`/`mfspr lr`/`addi -0x88`) and writes the resulting 0x80000000 to SPR 982 at 0x80000090, which
+// is the value MAME reports for EVPR in the main loop (probe217). Nothing writes the 979 the 4xx manuals
+// quote, and a run with 979 as EVPR took the vector at 0x00000500 and died there.
+const SPR_EVPR = 982;
+// DCR numbers are read off the image, not remembered: the handler at 0x80000500 does `mfdcr r31,<0x02>` at
+// 0x80000528 and dispatches on bits 4, 26 and 20 of the word, so 0x02 is the external interrupt status
+// register; the boot zeroes 0x42 at 0x8000009C, which is the enable register beside it (MAME shows the
+// enables as 0x10 in the main loop).
+const DCR_EXISR = 0x02;
+const DCR_EXIER = 0x42;
+const MSR_EE = 0x8000;
+const VEC_EXTERNAL = 0x500;
 
 /** Standard SPR field encoding: the high five bits sit in bits 15-11, the low five in bits 20-16. */
 function sprOf(w) {
@@ -61,6 +78,11 @@ export class PPC403 {
     this.ca = 0; // XER[CA]
     this.ov = 0; // XER[OV]
     this.msr = 0;
+    this.srr0 = 0;
+    this.srr1 = 0;
+    this.evpr = 0; // exception vector prefix: the 0x500 vector lives at (evpr & 0xffff0000) | 0x500
+    this.exisr = 0; // pending external interrupt bits, as the guest's handler reads them
+    this.exceptions = 0; // external interrupts taken, so the runner can report the rate
     this.tb = 0; // time base: one tick per step unless the runner sets tbPer
     this.steps = 0;
     this.sprLatch = new Map();
@@ -113,17 +135,37 @@ export class PPC403 {
       case SPR_TBL: return this.tb >>> 0;
       case SPR_TBU: return Math.floor(this.tb / 0x100000000) >>> 0;
       case SPR_PVR: return 0x00200000; // 403GCX class part number
+      case SPR_SRR0: return this.srr0;
+      case SPR_SRR1: return this.srr1;
+      case SPR_EVPR: return this.evpr;
       default: return this.sprLatch.get(n) || 0;
     }
   }
 
-  /** DCR space (403 device control registers): mfdcr/mtdcr see a small latch, not the devices. */
+  /**
+   * DCR space (403 device control registers): mfdcr/mtdcr see a small latch, not the devices - except the
+   * external interrupt status register, which is what the board's handler actually tests. Its bits are
+   * write-1-to-clear, the 4xx convention (the boot writes zero to it at 0x800000A4, which clears nothing).
+   */
   dcrRead(n) {
+    if (n === DCR_EXISR) return this.exisr >>> 0;
     return this.dcr.get(n) || 0;
   }
 
   dcrWrite(n, v) {
+    if (n === DCR_EXISR) { this.exisr = (this.exisr & ~v) >>> 0; return; }
     this.dcr.set(n, v >>> 0);
+  }
+
+  /** The board raises an interrupt line: one bit of EXISR, taken when MSR[EE] and that bit's EXIER enable
+   * are both set (the main loop runs with EE = 0x8000 and EXIER = 0x10, measured by probe216/217). */
+  raiseExternal(bit) {
+    this.exisr = (this.exisr | bit) >>> 0;
+  }
+
+  /** The handler's acknowledge: the guest's disable/ack write drops the pending bits it names. */
+  ackExternal(bit) {
+    this.exisr = (this.exisr & ~bit) >>> 0;
   }
 
   sprWrite(n, v) {
@@ -136,6 +178,9 @@ export class PPC403 {
         this.setCrField(0, this.crBit(0), this.crBit(1), this.crBit(2)); // SO follows the written bit 0
         this.cr = ((this.cr & 0x7fffffff) | (((v >>> 31) & 1) << 31)) >>> 0;
         break;
+      case SPR_SRR0: this.srr0 = v >>> 0; break;
+      case SPR_SRR1: this.srr1 = v >>> 0; break;
+      case SPR_EVPR: this.evpr = v >>> 0; break;
       default: this.sprLatch.set(n, v >>> 0); break;
     }
   }
@@ -147,6 +192,18 @@ export class PPC403 {
   }
 
   step() {
+    // External interrupt, taken at an instruction boundary before the next fetch. This is the whole reason
+    // the main loop at 0x800022B4 does anything at all: without it the guest's queue never fills.
+    if ((this.msr & MSR_EE) !== 0 && (this.exisr & this.dcrRead(DCR_EXIER)) !== 0) {
+      this.srr0 = this.pc >>> 0;
+      this.srr1 = this.msr >>> 0;
+      this.msr = (this.msr & ~MSR_EE) >>> 0;
+      this.pc = ((this.evpr & 0xffff0000) | VEC_EXTERNAL) >>> 0;
+      this.steps += 1;
+      this.tb += 1;
+      this.exceptions += 1;
+      return;
+    }
     const pc = this.pc >>> 0;
     const w = this.fetch(pc);
     this.pc = (pc + 4) >>> 0;
@@ -414,7 +471,10 @@ export class PPC403 {
       // between the board-program tables and the upload (0x80001158, 0x4C00012C), and stopping there
       // would have been an artefact of the core rather than of the machine.
       case 150: return;
-      case 50: case 51: throw this.fail(w, pc, 'rfi/rfci');
+      // rfi returns from the external interrupt by restoring the interrupted PC and MSR; rfci (0x80000500
+      // does not use it) still has no model, so it stays a named gap.
+      case 50: this.msr = this.srr1 >>> 0; this.pc = this.srr0 >>> 0; return;
+      case 51: throw this.fail(w, pc, 'rfci');
       default: throw this.fail(w, pc, `opcode 19 xo ${xo}`);
     }
   }

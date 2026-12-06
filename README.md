@@ -36,7 +36,10 @@ $ node engine/m0.mjs
 `r1` lands on the exact frame `probe25` measured inside the delay loop, so the stack is the
 machine's, not constructed. `node engine/m0.mjs --ready` releases the poll at `0x800A715C`.
 
-**Not working yet.** The full boot chain to the main loop at `0x800022B4`.
+**Working.** The full boot chain to the main loop at `0x800022B4`, and the loop itself with the board's
+per-frame interrupt (`M0_AFTER=<n>`, see *Running the main loop* below). Not yet: anything the game does
+through that loop - its work queue is empty on both sides, so the run services the frame interrupt and
+idles there, as the machine does through frame 700.
 
 `probe163` now measures the init's entry state from MAME (a fetch tap on `0x80002184`):
 `cr=48000F21 lr=80000820 r1=803FFFC0 r2=80247AA4 r6=80000004 r7=00000040`, every other GPR zero.
@@ -310,6 +313,36 @@ implement. It flushes the pipeline and has no architectural effect here, so it i
 the run reaches the measured target - `node engine/m0.mjs --init` ends at `0x800022B4` with `lr` =
 `0x800022B4`, the `PC` `probe173` measured the machine sitting in the main loop. Nothing was tuned to make
 any comparison or descriptor pass.
+
+**Running the main loop.** That loop is `bl 0x8008A71C` at `0x800022B0`, and `0x8008A71C` is a work-queue
+drain: it compares the head at `[r31+0x100]` with the tail at `[r31+0x104]` and returns at once while they
+are equal, so left alone the engine spins 16 instructions per pass and nothing else. The machine's work
+arrives as an external interrupt: `probe216` reads `MSR` = `0x8000` (EE) in that loop, `probe217` reads
+`EXIER` = `0x10` and `EVPR` = `0x80000000`, and `probe218` puts `547,840` timebase ticks between two
+interrupts - one per frame, with the handler at `0x80000500` incrementing `[0x80250034]` exactly once per
+frame.
+
+`engine/ppc403.js` had no exception model at all, so none of that could happen. It now has the pieces the
+image actually uses, each read off the image rather than the manuals: `EXISR` is DCR `0x02`, because that
+is what `0x80000528` reads before dispatching on bits 4, 26 and 20, and `EXIER` is DCR `0x42`; `EVPR` is
+SPR `982`, because the reset stub at `0x80000088`-`0x80000090` writes the image's own base there and MAME
+reports `0x80000000` in the loop (the `979` the 4xx manuals quote is never written, and a run with `979` as
+EVPR takes the vector at `0x00000500` and dies there); an external interrupt with `MSR[EE]` set saves
+`SRR0`/`SRR1`, clears `EE` and vectors to `(EVPR & 0xFFFF0000) | 0x500`, which is that handler; and `rfi`
+restores both. `engine/m0.mjs` raises the source once per measured `547,840`-tick frame from the moment the
+guest enters the loop - the frame where MAME's first interrupt lands, 591 - and drops the pending bit on
+the acknowledge store the handler makes at `0x7D010007`. 365 frames of the loop take `[0x80250034]` from
+`0xFFFFFFFF` to `0x16C`, one increment per interrupt, the rate MAME shows.
+
+The mailbox byte `0x780C0003` is the one part that stays inferred. With the loop running it holds a stale
+`0x80` while the guest's own tag (`[channel+0x24]`) is `0x00`, and the poll at `0x800065B0` leaves only
+when their bits 6-7 agree, so it never left; `engine/bus.js` now flips that bit once per frame as the
+board's side of it. That the byte alternates with the guest parked in the loop is measured (`probe222`
+samples `80`, `00`, `00`, `80` across frames); that the *guest* is not the one storing it is **not**, since
+every tap over that region counts zero even through the boot's upload, when it is read thousands of times
+(`probe223`) - both mailbox taps are blind on this driver, so the flip is a choice of rate, not a
+measurement. The cost shows in the profile: about a third of each frame is still spent inside that poll,
+and the machine's own cost there cannot be measured on this driver.
 
 What that window holds is measured (`probe205`-`probe210`). The addresses the test passes are the SHARC's
 own data space: `:dsp1.spaces["data"]` reads `0x03500000` = `0x0001121A` (words `0x121A`, `0x0001`) and

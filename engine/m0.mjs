@@ -27,8 +27,10 @@
  * 713a04/713a05 interleaved and 0x7F000000 holds 713ab01, both byte-swapped per 16-bit half as
  * probe166 measured. Missing images make that self-test fail and the boot halts at 0x800A9C70.
  *
- * Diagnostics: M0_MAX (step budget), M0_RING (record the last 24 instructions), M0_WATCH=<n>
- * (log writes to GPR n), M0_PROFILE (hot PCs), M0_FILL (log calls into the memory-test fillers),
+ * Diagnostics: M0_MAX (step budget), M0_AFTER=<n> (do not stop at the target - run n more steps into
+ * the main loop), M0_RING (record the last 24 instructions), M0_WATCH=<n>
+ * (log writes to GPR n), M0_CGLOG (the last CG mailbox exchanges), M0_WRITE=<addr> (the last byte stores to
+ * one address, with the storing PC), M0_PROFILE (hot PCs), M0_FILL (log calls into the memory-test fillers),
  * M0_SEND (log calls into the console flush at 0x80053E08), M0_STOP=<pc> / M0_STOP_N=<n> (stop on
  * the n-th execute of a PC and dump every GPR), M0_RAMDIFF (how RAM differs from the loaded image).
  *
@@ -66,6 +68,10 @@ const cfg = {
   stall: { entry: 0x800a7130, target: 0x8000aa10, r1: 0x803fff10, lr: 0x80002214, ready: args.includes('--ready') },
 }[mode];
 const maxSteps = Number(process.env.M0_MAX || 40_000_000);
+// M0_AFTER: keep running past the target, so the main loop itself can be executed. The target PC is
+// inside that loop, so the budget is taken from the *first* hit rather than extended on every pass.
+const afterTarget = Number(process.env.M0_AFTER || 0);
+let afterUntil = 0;
 
 function loadNvram() {
   for (const [path, kind] of [[NVRAM_CABINET, 'cabinet'], [NVRAM_FACTORY, 'factory']]) {
@@ -108,8 +114,37 @@ const bus = new Bus({ ram: ramImage, nvram: loadNvram(), ready: cfg.ready, prgro
 const cpu = new PPC403(bus);
 // The ROM-board status nibble advances with the timebase (probe174), so the bus needs the clock.
 bus.timebase = () => cpu.tb;
+// The board's CG interrupt runs at one per frame: MAME's timebase advances 547,840 ticks between two of them
+// and the main loop's own counter at 0x80250034 steps by exactly one per frame (probe217/218). The source is
+// armed when the guest enters the main loop, which is also where MAME's first interrupt lands (frame 591,
+// the loop's first frame); until then the video is not up and EXISR reads zero.
+const FRAME_TICKS = 547840;
+const CG_IRQ = 0x10;
+let irqArmed = false;
+let nextIrq = 0;
+let irqRaised = 0;
+bus.cgIrqAck = () => cpu.ackExternal(CG_IRQ);
+// M0_CGLOG: keep the last exchanges the guest makes through the CG mailbox (0x780C0003), with the byte it
+// wrote and the answer the model stored, to see which exchange a guest poll is stuck on.
+const cgLog = process.env.M0_CGLOG ? [] : null;
+if (cgLog) bus.onCgWrite = (v, answer) => { cgLog.push([cpu.steps, v, answer]); if (cgLog.length > 24) cgLog.shift(); };
+// M0_WRITE=<addr>: keep the last byte stores to one address, with the storing PC - to find which code sets
+// a flag or tag that a guest poll compares against.
+const writeAddr = process.env.M0_WRITE ? Number(process.env.M0_WRITE) : null;
+const writeLog = [];
+if (writeAddr !== null) {
+  const storeByte = bus.write8.bind(bus);
+  bus.write8 = (a, v) => {
+    if (a === writeAddr) { writeLog.push([cpu.steps, cpu.pc >>> 0, v & 0xff]); if (writeLog.length > 16) writeLog.shift(); }
+    return storeByte(a, v);
+  };
+}
 
 cpu.pc = cfg.entry;
+// EVPR is part of the state the reset stub installs, not something the init sets: at 0x80000088-0x80000090 the
+// stub computes the image's own base and writes 0x80000000 to SPR 982, and MAME reads EVPR = 0x80000000 in the
+// main loop (probe217). Every mode below enters after that stub, so it is seeded like cr and lr.
+cpu.evpr = 0x80000000;
 for (const [i, v] of Object.entries(cfg.regs || {})) cpu.setR(Number(i), v);
 if (cfg.cr !== undefined) cpu.cr = cfg.cr >>> 0;
 cpu.lr = cfg.lr;
@@ -168,9 +203,29 @@ try {
       const n = (hits.get(pc) || 0) + 1;
       hits.set(pc, n);
       if (n <= 3) console.log(`[m0] step ${cpu.steps} pc=0x${pc.toString(16)}  ${watched.get(pc)}`);
-      if (pc === cfg.target) { hitTarget = true; break; }
+      if (pc === cfg.target) {
+        if (!hitTarget) {
+          hitTarget = true;
+          console.log(`[m0] reached the target after ${cpu.steps} steps (M0_AFTER=${afterTarget})`);
+        }
+        if (!afterTarget) break;
+        if (!afterUntil) {
+          afterUntil = cpu.steps + afterTarget;
+          // The boot's own loops (the udelay at 0x8000AA10 and the timebase reader) would swamp the
+          // histogram, so a continued run profiles only what the main loop and its interrupts execute.
+          if (profileOn) profile.clear();
+        }
+      }
+    }
+    if (pc === 0x800022b4 && !irqArmed) { irqArmed = true; nextIrq = cpu.tb + FRAME_TICKS; }
+    if (irqArmed && cpu.tb >= nextIrq) {
+      cpu.raiseExternal(CG_IRQ);
+      bus.cgBoardToggle(); // the DSP's side of the mailbox byte (see bus.js, probe222)
+      nextIrq += FRAME_TICKS;
+      irqRaised += 1;
     }
     if (stopPc !== null && pc === stopPc && ++stopHits >= stopAfter) { hitStop = true; break; }
+    if (afterUntil && cpu.steps >= afterUntil) { console.log('[m0] M0_AFTER budget spent'); break; }
     if (sendOn) {
       // Who calls the pattern filler, and with what count: r3 = target, r4 = count, r5 = state ptr,
       // r6..r8 = mode flags. Logged at the entry so the caller (lr) and its operand are both visible.
@@ -214,6 +269,7 @@ console.log(`[m0] pc=0x${(cpu.pc >>> 0).toString(16)}  lr=0x${(cpu.lr >>> 0).toS
 console.log(`[m0] r3=0x${cpu.r(3).toString(16)} r6=0x${cpu.r(6).toString(16)} r7=0x${cpu.r(7).toString(16)} r8=0x${cpu.r(8).toString(16)} r9=0x${cpu.r(9).toString(16)} r12=0x${cpu.r(12).toString(16)}`);
 console.log(`[m0] r22=0x${cpu.r(22).toString(16)} r23=0x${cpu.r(23).toString(16)} r24=0x${cpu.r(24).toString(16)}`);
 console.log(`[m0] r28=0x${cpu.r(28).toString(16)} r29=0x${cpu.r(29).toString(16)} r30=0x${cpu.r(30).toString(16)} cr=0x${(cpu.cr >>> 0).toString(16)} tb=${cpu.tb}`);
+console.log(`[m0] msr=0x${(cpu.msr >>> 0).toString(16)} evpr=0x${(cpu.evpr >>> 0).toString(16)} srr0=0x${(cpu.srr0 >>> 0).toString(16)}: ${cpu.exceptions} external interrupts taken, ${irqRaised} raised (CG counter [0x80250034] = 0x${bus.read32(0x80250034).toString(16)})`);
 if (hitStop) {
   // M0_DUMP=<addr>,<addr>: print eight words at each address, to read the state a compare depends
   // on (pointers and flags) rather than guessing them.
@@ -229,6 +285,14 @@ if (hitStop) {
   for (let i = 0; i < 32; i++) {
     line += `r${i}=0x${cpu.r(i).toString(16)} `;
     if (i % 4 === 3) { console.log(`[m0] ${line.trim()}`); line = ''; }
+  }
+}
+for (const [step, pc, v] of writeLog) {
+  console.log(`[m0] byte store 0x${(writeAddr >>> 0).toString(16)} = 0x${v.toString(16)} at step ${step} by 0x${pc.toString(16)}`);
+}
+if (cgLog) {
+  for (const [step, v, answer] of cgLog) {
+    console.log(`[m0] cg exchange at ${step}: wrote 0x${v.toString(16)}, answer 0x${answer.toString(16)}`);
   }
 }
 console.log(`[m0] watched hits: ${[...hits.entries()].map(([a, n]) => `0x${a.toString(16)}x${n}`).join(' ') || 'none'}`);

@@ -152,6 +152,17 @@ export class Bus {
     return s;
   }
 
+  /**
+   * The board's own side of the mailbox byte. probe222 tapped every write to 0x780C0003 with the guest
+   * running its main loop: there are none, yet the byte alternates 0x80/0x00 between frames - the SHARC
+   * writes it, and that is what the main loop's poll (0x800065B0) waits for, since the tag it compares
+   * against at [channel+0x24] only moves when the guest sends. The toggle itself is measured; the rate is
+   * not, so the runner drives it once per frame alongside the interrupt.
+   */
+  cgBoardToggle() {
+    this.cgLane3 = (this.cgLane3 ^ 0x80) & 0xff;
+  }
+
   read8(a) {
     a >>>= 0;
     if (a >= RAM_BASE && a < RAM_BASE + RAM_SIZE) return this.ram[a - RAM_BASE];
@@ -377,6 +388,11 @@ export class Bus {
       if (v & 0x40) this.lanBusy = 0x80;
       return;
     }
+    // The external interrupt's acknowledge: the ISR's callee (0x80006720) clears bits 4-5 of the CG state
+    // byte at [state+0xB], stores it to 0x7D010007 and then stores the saved byte back - the only thing the
+    // handler writes to this block. Modelled as the CG's pending bit dropping until the next frame raises
+    // it; which register the real board clears on is not observable from the guest side.
+    if (a >= 0x7d010000 && a < 0x7d010100 && (a & 0xff) === 7 && this.cgIrqAck) { this.cgIrqAck(); return; }
     if (a >= 0x7d020000 && a < 0x7d022000) { this.nvram[a - 0x7d020000] = v; return; }
     if (a >= 0x7d000000 && a < 0x7d020000) {
       const off = a & 0xffff;
@@ -430,12 +446,17 @@ export class Bus {
           this.cgPhase = 1;
           this.cgExpect = 0x7f;
         } else {
-          // a command (0x0D/0x0E/0x0F ...): the DSP's status byte has no data bits, which is what
-          // 0x8000466C requires of it, and its caller toggled the shadow before sending
-          this.cgShadow ^= 0x80;
-          data = this.cgShadow;
+          // A command (0x0D/0x0E/0x0F ...): the DSP's status byte has no data bits, which is what
+          // 0x8000466C requires of it, and bit 7 is the tag the guest carries in its own byte: 0x8000460C
+          // composes `tag | data` before the store, and the main loop's poll at 0x800065B0 requires the
+          // answer's bits 6-7 to equal the tag at [channel+0x24] - probe221 shows MAME holding exactly
+          // the same byte in lane 3 and in that field. The upload's data bytes need the complement this
+          // branch used to model (echoing the tag there cut the boot's transfer in half), so the tag
+          // handling here is still the open question.
           // The two parameter commands carry a word through the block (see cgParamRead): 0x0F stores
           // it in the window, 0x0E puts the window's word where 0x800061EC packs its answer from.
+          this.cgShadow ^= 0x80;
+          data = this.cgShadow;
           if (arg === 0x0f) {
             const addr = ((this.shared[0] << 24) | (this.shared[1] << 16) | (this.shared[2] << 8) | this.shared[3]) >>> 0;
             const value = ((this.shared[4] << 24) | (this.shared[5] << 16) | (this.shared[6] << 8) | this.shared[7]) >>> 0;
@@ -453,6 +474,8 @@ export class Bus {
           }
         }
         this.cgLane3 = data & 0xff;
+        // Diagnostic hook for the runner (M0_CGLOG): one exchange, the guest's byte and the answer stored.
+        if (this.onCgWrite) this.onCgWrite(v & 0xff, this.cgLane3);
         return;
       }
       return;
