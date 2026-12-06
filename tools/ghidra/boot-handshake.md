@@ -6538,14 +6538,71 @@ The engine now answers as the walk does instead of decoding the host's byte:
 
 The CG wait still exits at step 6,400,414, as before; after that the console path runs, and from
 some point before 336,592,896 steps the guest is inside `0x8000A980` - the routine the notes already
-record as an assert that calls `udelay(0x4B4B40)` in a loop (`0x8000A980`: `mflr r0`, `stwu
-r1,-0x40(r1)`, `lis r3,0xFF1F...`, `bl 0x80004638`, `cmpwi r3,0`) - with `PC` and `lr` at
+record as an assert (§18, called from `0x80050AE4` in the 2D init) - with `PC` and `lr` at
 `0x8000A9AC` and the `udelay` loop at `0x8000AA10`, i.e. it fails a check and asserts.
 
-The likely check is the main loop's mailbox wait: `0x800065B0` wants bits 6-7 of the DSP's byte to
-equal the tag at `[CH+0x24]`, which reads `0x80` here, and `USTAT1`'s bit 7 stays clear at `0x0C`
-until a walk's `0x200D4` toggles it - and no walk runs, because no display script is installed, so
-there is no list to consume. Under the old model the answer carried the guest's own tag, which is
-what let the boot through to `0x800022B4`. So the USTAT1-only answer is faithful to what the
-application writes, but on a boot that never reaches a list it leaves bit 7 clear and the guest
-cannot pass the wait; the two models differ only in that tag bit.
+**The halt is not the mailbox wait, and this correction replaces an earlier guess.** `0x800065B0`
+- the wait that compares bits 6-7 of the DSP's byte with the tag at `[CH+0x24]` - is **never
+executed** in this run: `M0_STOP=0x800065b0` spends the whole 400,000,000-step budget without
+firing, and the run's own watch list never sees it either. It sits after the main loop is entered,
+which never happens. The assert's own words at `0x8000A980` say where the check is:
+
+```
+8000a980  7c0802a6  mflr r0
+8000a984  9421ffc0  stwu r1,-0x40(r1)
+8000a988  90010048  stw  r0,0x48(r1)
+8000a98c  80820028  lwz  r4,0x28(r2)
+8000a990  3c60ff1f  lis  r3,0xFF1F
+8000a994  4bffe729  bl   0x800090BC
+8000a998  2c030000  cmpwi r3,0
+8000a99c  3c00004c  lis  r0,0x4C
+8000a9a0  30604b40  addic r3,r0,0x4B40
+8000a9a4  4182000c  beq  0x8000A9B0
+8000a9a8  4800002d  bl   0x8000A9D4
+8000a9ac  48000000  b    0x8000A9AC     ; the halt
+```
+
+The `bl` at `0x8000A994` lands on `0x800090BC` (`0x8000A994 - 0x18D8`), not on the `0x80004638` an
+earlier reading of these words gave. That routine takes `[r2+8]` (the channel pointer), writes
+`0x306F9` to `+0x10`, `0` to `+0x14` and `+0x1C` and `0x78000000` to `+0x18`, then calls
+`0x80005910`; when the call returns 0 the `beq` at `0x8000A9A4` skips the `bl` and falls onto the
+self-branch above. Measured: the same call returned `0x5` at step 176,342,822 and 0 later, and
+`0x8000A980` is entered at step 174,618,321 with `r3 = 0x7403BF50`, `r5 = 0x74043FFF`,
+`lr = 0x80050AE8`. What `0x80005910` tests is not ported, so which condition it reports stays
+unestablished; it is not this section's mailbox byte, which §70.4 measures separately.
+
+### 70.4 The split answer: bits 0-6 from USTAT1, bit 7 from the guest's tag
+
+The app-era answer is now `(ustat1 & 0x7F) | (the guest's own bit 7)` instead of `ustat1 & 0xFF`:
+bit 6 (and the rest of the low bits) come from the walk's `0x200AA`, bit 7 from the byte the guest
+wrote in the same exchange. The loader era's answers are unchanged, since that is the era of
+`0x20086`'s loop.
+
+**Measured, `M0_MAX=400000000 M0_AFTER=120000000 node engine/m0.mjs --init`:** the target
+`0x800022B4` is **still not reached**, and the run ends in exactly the state §70.3's USTAT1-only row
+records - 400,000,000 steps, `PC = lr = 0x8000A9AC`, `r3 = 0x98A6800`, mailbox ppc `0x0F` / sharc
+`0x0C`, 0 walks, 0 records, no display script, `[0x80250000] = 0`, watchdog kicks 19,737. So the
+split changes nothing on this boot, and neither half of it is the reason for the halt.
+
+Why it changes nothing, measured:
+
+- **Bit 6 is never set, because `0x200AA` never runs.** A walk is what executes the end handler, and
+  this boot makes 0 walks (`dspWalks = 0`) - there is no display script, so no list is built. `ustat1`
+  therefore stays at `0x0C` and the answer's bits 0-6 are `0x0C` either way.
+- **Bit 7 is the guest's own, and the guest's byte has it clear.** `M0_CGLOG=1` logs the run's last
+  two exchanges: `wrote 0xD, answer 0x0` at step 176,320,007 and `wrote 0xF, answer 0x0C` at step
+  176,323,361. The second is the app-era branch, and with bit 7 clear the split puts bit 6 of the
+  answer at 0 and leaves `0x0C` - the same byte `ustat1 & 0xFF` gave.
+
+So the answer the split produces here is byte-identical to the previous one, and the boot's halt is
+the 2D init's submit assert at `0x8000A980` (§70.3), which no mailbox byte reaches: the routine
+`0x800090BC` hands to `0x80005910` tests something that is not ported.
+
+**What this settles and what it does not.** It settles that the split is faithful to the two writers
+of `m_dsp_comm_sharc` - the walk's USTAT1 stores for bits 0-6, the guest's tag for bit 7 - and that
+on a boot with no list it is indistinguishable from the USTAT1-only answer, so it is not what a boot
+failure can be attributed to. It does not settle any case where the two bit-7 sources disagree: that
+needs a run that completes a walk, which this boot does not, so a walk's `0xCC`/`0x4C` is still only
+what the port predicts from `0x200AA`/`0x200D4`, not a measured mailbox byte.
+
+Checks after the change: `verify-frame`, `verify-console`, `compare-frame` and `dsp-check` all exit 0.

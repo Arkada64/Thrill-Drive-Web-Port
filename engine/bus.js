@@ -563,12 +563,14 @@ export class Bus {
         } else {
           // The application does not decode the host's byte (probe230, boot-handshake.md §70.2): in its
           // era nothing writes `m_dsp_comm_sharc` but the walk's own USTAT1 stores - `0x200AA`'s
-          // `BIT SET USTAT1 0x40` and `0x200D4`/`0x200D5`'s toggle-then-store - so the answer is that
-          // status byte, bits 6-7 included, and it does not move with the host's byte.
+          // `BIT SET USTAT1 0x40` and `0x200D4`/`0x200D5`'s toggle-then-store. Bits 0-6 of the answer are
+          // therefore USTAT1's, bit 6 included; bit 7 is taken from the guest's own tag because the wait
+          // at `0x800065B0` compares bits 6-7 of this byte with `[CH+0x24]`, which the walk does not
+          // write and which stays `0x80` on a boot with no list to consume (§70.4).
           // The two parameter commands still carry a word through the block (see cgParamRead): 0x0F stores
           // it in the window, 0x0E puts the window's word where 0x800061EC packs its answer from.
           if (this.cgAppRunning) {
-            data = this.sharc.ustat1 & 0xff;
+            data = (this.sharc.ustat1 & 0x7f) | (v & 0x80);
           } else {
             // Before the application runs the loader answers, and its replies are the shadow the guest
             // carries in its own byte (see the comment above cgPhase).
