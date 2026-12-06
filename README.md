@@ -42,9 +42,12 @@ entering it completes, since the mailbox answer is now the ported SHARC end hand
 handler commits a list every frame and the ported walk consumes it: 113 walks, 543 records, 79 tile
 records and 98,368 pixels (*The mailbox byte is now the SHARC's own* below). The 2D init's own list now
 walks to its index-0 terminator - 30 records, ending at `0x40005C` - where it used to stop at record
-`0x8` (*§70.8* in `tools/ghidra/boot-handshake.md`). Not yet: a display script.
-The arm routine at `0x8007E2CC` runs once and installs nothing, so `0x803E5E2C` is untouched and the
-lists carry the producer's own prefix and tile records rather than a script's.
+`0x8` (*§70.8* in `tools/ghidra/boot-handshake.md`). The display script is installed too: the 2D
+init's setup enters `0x8007EB4C` with id 7, so the block at `0x803E5E2C` holds `base 0x80209ED8`, the
+script's ten records run, and the opcode-9 arm hands set 26 (`0x80208D20`) to the streamer - which then
+chains on to set 7 and leaves `[CH+0xF4] = 0x80207E74` (*§70.9*). Earlier revisions of this paragraph
+said the block was empty; that was `m0.mjs` dereferencing `0x803E5E2C` (the block's own address, whose
+first halfwords are the idle state pair) instead of reading it, and it printed zeros either way.
 
 `probe163` now measures the init's entry state from MAME (a fetch tap on `0x80002184`):
 `cr=48000F21 lr=80000820 r1=803FFFC0 r2=80247AA4 r6=80000004 r7=00000040`, every other GPR zero.
@@ -166,10 +169,12 @@ records reach the VRAM model. Getting there took two fixes. Records 4-7 came fro
 6). The second was the double walk: a bank-flip write walked the other half a second time and its end
 handler toggled the SHARC's `ustat1` without the host receiving the byte, which desynchronised the
 mailbox and left the guest spinning in the frame writer's agreement loop (`§70.7`). Walks and commits
-are now 1:1 and no commit starts with the byte and the tag out of step. The display script is still
-empty (`base 0`, `armed set 0`): the arm routine at `0x8007E2CC` is reached once and installs nothing,
-so `0x803E5E2C` is untouched and the lists carry the producer's own prefix and tile records. The 2D
-init's list is walked whole (records `0x08`, `0x09`, `0x37`-`0x41`, `0x4E`, `0x4F` came from the same
+are now 1:1 and no commit starts with the byte and the tag out of step. The display script is installed
+and run: the setup enters `0x8007EB4C` with id 7, so the block at `0x803E5E2C` holds `base 0x80209ED8`,
+its ten records run, and the arm routine at `0x8007E2CC` stores `0x80208D20` for set 26, which the
+streamer walks and then chains to set 7 (`0x80207E74`). The "empty block" this paragraph used to report
+was `m0.mjs` dereferencing the block's own address rather than reading it (`§70.9`). The 2D init's list
+is walked whole (records `0x08`, `0x09`, `0x37`-`0x41`, `0x4E`, `0x4F` came from the same
 dispatch table, `§70.8`): 30 dispatches, ending at `0x40005C`. The frame lists are the ones that still
 stop - against `0x5F`/`0x61`/`0x62`, a different list whose handlers are not ported.
 

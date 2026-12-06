@@ -6450,7 +6450,9 @@ from the frame handler itself (`M0_STOP=0x80009050 M0_STOP_N=4`, `lr = 0x8000209
 builds a list every frame. `0x80008F78` is still reached, but only from the 2D init
 (`lr = 0x80050AEC`). The channel block at `0x803E5E2C` is untouched (`[CH+0xC] = 0`, `[CH+0xC4] = 0`,
 `[CH+8] = 0`, `[CH+0x14..] = 0`, `[CH+0xF4] = 0`): no display script is installed, so the list the
-guest builds carries the init's records, not the frame-611 list.
+guest builds carries the init's records, not the frame-611 list. (The five zeros were the summary line
+reading the block's state word as a pointer, not the block: `§70.9` measures the same run with the
+readout fixed and finds script id 7 installed in it.)
 
 **What that branch tests.** Not a state word of its own: `0x80002084` calls `0x800090A8`, which is a
 bare `b 0x800065B0`, so its return is the mailbox compare - `lbz r3,[0x780C0003]` (the code builds
@@ -6892,7 +6894,8 @@ every frame instead of four times in the whole run, and the DSP now consumes a *
 records and 98,368 pixels reach the VRAM model (zeros - the CG ROM is not in this repository). The arm
 routine at `0x8007E2CC` is reached once and installs nothing: the script block is still `base 0x0`,
 `armed set 0x0`, `sequence 0 0 0 0`, so the lists are the producer's own prefix and tile records, not a
-display script's.
+display script's. (`§70.9` shows that this reading - and this conclusion - came from the summary line
+dereferencing the block; the arm does store `setTable[sequence[0]]` into `CH+0xF4`.)
 
 The boot is unchanged: `0x800022B4` in 335,311,086 steps, 219 interrupts, `[0x80250034] = 0xDA`. Walks
 still abort at record `0x08` when the init's list comes round again (`first error: sharc: index 0x8 at
@@ -6994,7 +6997,7 @@ carry 0 - not known, not measured - and nothing else in the port reads them.
 | the init's own walk | 22, stopped at `0x8` | **30, ends** |
 | first abort | `index 0x8 at 0x400015` | `index 0x5f at 0x400010` (a frame list) |
 | boot | `0x800022B4`, 335,311,086 steps, 219 interrupts, `0xDA` | unchanged |
-| display script | base 0, armed set 0 | unchanged |
+| display script | base 0, armed set 0 (the readout's zeros, `§70.9`) | unchanged |
 
 The 25 extra records over §70.7's 518 are the init walk's 8 plus the per-frame walks reaching their own
 unported index later, and the boot itself is byte-for-byte where §70.7 left it: the 2D init's list completing does not by itself give the frame
@@ -7008,3 +7011,128 @@ old 3-record aborts were the same desynchronised pointer and that the 15-record 
 list. Checks: `verify-frame`, `verify-console`, `compare-frame` and `dsp-check` all exit 0, and
 `dsp-check`'s frame-list walk is unchanged at 12 records / 8 tiles / 24,576 pixels (its dump carries
 no record 8).
+
+## 70.9 The display script is installed - the "installs nothing" reading was the readout's fault
+
+§70.5, §70.7 and the README all concluded from `m0.mjs`'s summary line that `0x8007E2CC` "runs once and
+installs nothing": `base 0x0`, `armed set 0x0`, `sequence 0 0 0 0`. The instruction itself is right, the
+conclusion is not. The block was never empty.
+
+### The readout was dereferencing the block
+
+The summary line did `ch = bus.read32(0x803e5e2c)` and then read `base`/`id`/`record`/`armed` at
+`ch + 0xC`/`+0xC4`/`+8`/`+0xF4`. But `0x803E5E2C` **is** the channel block - it is the value the guest
+loads with `lwz r3,[r2+2412]` (`0x8007E2FC`, `r2 = 0x80247AA4`, so `[0x80248410] = 0x803E5E2C`) - and
+its first two halfwords are the state/substate pair, which are both 0 whenever the block is idle. So
+`ch` was 0, every field was read out of low RAM at `0x0C`-`0xF4`, and the line printed zeros for a block
+that had a script. `engine/m0.mjs` now reads the block through that small-data word and prints
+`block`, `id`, `base`, `record`, `armed set`, `slot offset` and `sequence[0..3]` from it.
+
+Measured with the fixed line, same command (`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs
+--init`):
+
+```
+[m0] display script: block 0x803e5e2c, id 7, base 0x80209ed8, record 10, armed set 0x80207e74,
+     slot offset 0x0, sequence[0..3] ffff 7 ffff 0
+```
+
+### What `0x8007E2CC` writes
+
+Its only `bl` site is `0x8007DBD0` (`callers.py 8007e2cc 8007e2cc`: one), inside the opcode-9 arm of the
+script interpreter `0x8007DAA8`:
+
+```
+8007dbb8  lha  r3, 184(r29)      ; k = [CH+0xB8], the sequence cursor
+8007dbbc  li   r4, -1
+8007dbc0  addc r3, r3, r3        ; 2k bytes
+8007dbc4  addc r3, r29, r3
+8007dbc8  sth  r4, 20(r3)        ; sequence[k] = 0xFFFF: the seal, one past the last append
+8007dbcc  li   r3, 0
+8007dbd0  bl   0x8007E2CC
+8007dbd4  li   r4, 1
+8007dbd8  li   r3, 3
+8007dbdc  sth  r4, 2(r29)        ; [CH+2] = 1
+8007dbe0  sth  r3, 0(r29)        ; [CH+0] = 3, armed
+8007dbe4  lha  r4, 8(r29)
+8007dbe8  b    0x8007DC3C        ; [CH+8] = r4 + 1, return r30
+```
+
+and the routine itself:
+
+```
+8007e2cc  mflr r0; stwu r1,-64(r1); stw r0,72(r1)
+8007e2d8  bl   0x8000C30C        ; watchdog kick
+8007e2dc  bl   0x800090A8        ; (byte ^ tag) & 0xC0, the same compare the frame path uses
+8007e2e0  cmpwi r3, 0
+8007e2e4  beq  0x8007E2F8        ; zero -> proceed; otherwise 0x8007E2E8/0x8007E2F4 re-poll
+8007e2fc  lwz  r3, 2412(r2)      ; CH
+8007e300  li   r0, 0
+8007e304  lha  r4, 20(r3)        ; sequence[0]
+8007e308  lwz  r5, 2448(r2)      ; the set table, [0x80248434] = 0x80204838
+8007e30c  slwi r4, r4, 2
+8007e310  lwzx r4, r5, r4        ; setTable[sequence[0]]
+8007e314  lwz  r5, 76(r3)        ; [CH+0x4C], the slot offset
+8007e318  sth  r0, 184(r3)       ; [CH+0xB8] = 0
+8007e31c  stw  r5, 248(r3)       ; [CH+0xF8] = slot offset
+8007e320  stw  r4, 244(r3)       ; [CH+0xF4] = setTable[sequence[0]]
+```
+
+Three stores: `CH+0xB8 = 0`, `CH+0xF8 = [CH+0x4C]`, `CH+0xF4 = setTable[sequence[0]]`. Nothing else,
+and in particular no write to `CH+0xC`, `CH+0xC4`, `CH+0` or `CH+8` - those belong to the installer and
+the opcode-9 arm.
+
+### What the run actually did
+
+Four stops, each on the run's first hit, with `M0_DUMP` over the block and the small-data slots:
+
+| stop | who reached it | measured |
+|---|---|---|
+| `0x8007EB4C` (installer) | `lr = 0x800933EC`, `r3 = 7` | the install is `0x800933E4 li r3,7` / `0x800933E8 bl 0x8007EB4C`, in the routine at `0x800933D0` that also calls `0x80094604` and `0x8004DE08` first |
+| `0x8007EA24` (runner) | `lr = 0x80093414` | `[CH+0xC] = 0x80209ED8` (script table `[0x80209828]`\[7]), `[CH+8] = 0`, `[CH+0x14] = 0xFFFF` - cleared and installed |
+| `0x8007DAA8` (interpreter) | `lr = 0x8007EB08` | `r3 = 0x80209ED8`, `[CH+8] = 0`, same block |
+| `0x8007DBB8` (opcode-9 arm) | `lr = 0x8007EB18`, `ctr = 0x8007DBB8` | `[CH+8] = 7`, sequence `001A 0007` (26, 7), `[CH+0xC] = 0x80209ED8`; the arm's seal later shows up as `FFFF` at `CH+0x18`, i.e. index 2, which is the cursor the two appends left |
+| `0x8007E320` (the armed-set store) | `lr = 0x8007E2FC` | `r3 = 0x803E5E2C`, `r4 = 0x80208D20`, `r5 = 0`, sequence `001A 0007`, then `FFFF` at `CH+0x18` from the seal |
+
+So the boot installs script **7** (`base = 0x80209ED8`), runs its ten records, and the opcode-9 arm at
+record 7 hands set **26** to the streamer as `0x80208D20` with offset 0 - exactly the values §69.8's
+hand-fed harness produced. `0x8007E2E8` was never reached in a full 335,311,086-step run, so the
+routine's mailbox wait passed on its first compare; it does not spin. The `0x8007E2CC`/`0x8007E2D8`
+hits are 1 each for that reason.
+
+The end state is the streamer's, not the arm's: `[CH+0xF4] = 0x80207E74` and `sequence[0] = 0xFFFF`.
+`0x8007E21C` is the only other store to `CH+0xF4` and it writes the *next* set's entry while chaining
+(26 then 7, so `0x80208D20` then `setTable[7] = 0x80207E74`), and `0x8007E244` writes `0xFFFF` to
+`CH+0x14` at the end of the sequence and zeroes `CH+0xB8` (§69.6/§69.7). `[CH+8] = 10` is one past the
+script's ten records. Every field of the block is accounted for; nothing is missing from it, and
+`0x803E5E2C` was never "untouched".
+
+### What has to be true for a script to be installed
+
+1. `[0x80248410]` (`[r2+0x96C]`) must hold the channel block's address, `0x803E5E2C`; the installer and
+the runner both take the block from there.
+2. Some caller must enter `0x8007EB4C` with `r3` = an index into the 22-entry script table at
+   `[0x80248438]` (`[r2+0x994]` = `0x80209828`). At boot that is `0x800933E4`'s `li r3,7`. The installer
+   zeroes `0x108` bytes of the block, stores the id at `CH+0xC4` and `table[id]` at `CH+0xC`, zeroes
+   `CH+0`-`CH+0x12` and puts `0xFFFF` at `CH+0x14`.
+3. The runner `0x8007EA24` must be entered (state `[CH+0]` selects its arm: 0 -> `0x8007EAF4`,
+   1 -> `0x8007EA94`, 2 -> `0x8007EA70`, 3 -> `0x8007EAE4`) and the interpreter must return 1 after each
+   record for the loop at `0x8007EB04`/`0x8007EB14` to keep going.
+4. The script must contain opcode-8 records to build `[CH+0x14..]` (the set sequence) and an opcode-9
+   record to seal and arm it. Without the opcode-8 records the seal writes `0xFFFF` at `CH+0x14`, and
+   `0x8007E2CC` then arms `setTable[0xFFFF]`, which is past the table - a `lwzx` out of range rather than
+   the error, and the streamer would walk whatever that word points at.
+5. For the arm to produce a usable entry the mailbox compare must read 0 (the routine re-polls
+   otherwise), and `sequence[0]` must be a set index whose `setTable` entry is nonzero.
+
+The sequence is single-shot: once the streamer reaches `0xFFFF` it poisons `CH+0x14`, so a second arm
+with no fresh opcode-8 appends would arm `setTable[0xFFFF]`. That is why the boot's single arm leaves
+`sequence[0] = 0xFFFF` at the end of the run.
+
+What this corrects: §70.5's, §70.7's and the README's "runs once and installs nothing". The script is
+installed and consumed; what the frame lists still lack is a *different* question (the DSP lists still
+stop on their own unported indices, §70.8), and the script's own output - the `0x5F`/`0x60` records the
+opcode-1 records write at the cursor - was measured only in §69.7's harness, not in this boot.
+
+Checks: `verify-frame`, `verify-console`, `compare-frame` and `dsp-check` all exit 0 after the readout
+fix; the boot is unchanged at 335,311,086 steps, 219 interrupts, `0xDA`, and the DSP walk reports the
+same 113 walks / 543 records / 79 tiles / 98,368 pixels.

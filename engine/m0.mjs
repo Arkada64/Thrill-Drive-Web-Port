@@ -328,8 +328,12 @@ console.log(`[m0] watched hits: ${[...hits.entries()].map(([a, n]) => `0x${a.toS
 console.log(`[m0] sysreg port reads ${bus.reads7d00}, watchdog kicks ${bus.watchdogWrites}, LEDs 0x${bus.led.toString(16)}`);
 const bootPtr = bus.read32(0x80247aa4);
 console.log(`[m0] boot flag: [0x80247AA4]=0x${bootPtr.toString(16)} -> [0x${bootPtr.toString(16)}]=0x${bus.read32(bootPtr).toString(16)}`);
-const ch = bus.read32(0x803e5e2c);
-console.log(`[m0] display script: base 0x${bus.read32(ch + 0xc).toString(16)}, id ${bus.read16(ch + 0xc4)}, record ${bus.read16(ch + 8)}, armed set 0x${bus.read32(ch + 0xf4).toString(16)}, sequence[0..3] ${[0,2,4,6].map((o) => bus.read16(ch + 0x14 + o).toString(16)).join(' ')}`);
+// The channel block is the address the guest itself loads (`lwz r3,[r2+2412]` at 0x8007E2FC, r2 =
+// 0x80247AA4 -> 0x80248410), not the word stored at 0x803E5E2C: that address *is* the block, and its
+// first halfwords are the state/substate pair (0 when idle), so dereferencing it read address 0 and
+// reported an empty script for a block that had one. Read through the small-data word instead.
+const ch = bus.read32(0x80247aa4 + 0x96c);
+console.log(`[m0] display script: block 0x${ch.toString(16)}, id ${bus.read16(ch + 0xc4)}, base 0x${bus.read32(ch + 0xc).toString(16)}, record ${bus.read16(ch + 8)}, armed set 0x${bus.read32(ch + 0xf4).toString(16)}, slot offset 0x${bus.read32(ch + 0xf8).toString(16)}, sequence[0..3] ${[0,2,4,6].map((o) => bus.read16(ch + 0x14 + o).toString(16)).join(' ')}`);
 console.log(`[m0] DSP walk: ${bus.dspWalks} walk(s), ${bus.dspRecords} records, ${bus.dspTiles} tile records, ${bus.dspPixels} pixels${bus.dspWalkError ? `, first error: ${bus.dspWalkError}` : ''}`);
 console.log(`[m0] CG parity: ${bus.cgParityMiss} commit(s) started with the byte and the tag out of step`);
 console.log(`[m0] CG comm: ppc byte 0x${bus.cgPpcByte.toString(16)}, sharc byte 0x${bus.cgSharcByte.toString(16)}, dsp state 0x${bus.cgState.toString(16)}, shared bank ${bus.cgSharedBank}, dsp ${bus.cgDspReset ? 'held in reset' : 'released'}, irq lines ${bus.cgDspIrq0}/${bus.cgDspIrq1}, 3d ${bus.cgDsp3d ? 'enabled' : 'disabled'}`);
