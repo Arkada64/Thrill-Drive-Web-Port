@@ -410,6 +410,10 @@ export class PPC403 {
         this.cr = ((this.cr & ~(1 << sh)) | (v << sh)) >>> 0;
         return;
       }
+      // isync: a pipeline flush with no architectural effect on this core. The 2D init issues it
+      // between the board-program tables and the upload (0x80001158, 0x4C00012C), and stopping there
+      // would have been an artefact of the core rather than of the machine.
+      case 150: return;
       case 50: case 51: throw this.fail(w, pc, 'rfi/rfci');
       default: throw this.fail(w, pc, `opcode 19 xo ${xo}`);
     }

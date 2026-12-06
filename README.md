@@ -285,16 +285,31 @@ the first address and `0x000000E2` at the second. It also explains the first che
 `0x0001121A` without any write protection. With that the self-test returns 0 - `0x80003E34` reaches its
 `blr` at `0x800040C0` with `r3 = 0`, after the 0x100-step pattern loop - and the run gets one step further.
 
-The run now stops in the upload `0x800038CC` performs, called from `0x80005A40`: the fourth of its five
-descriptor groups hands `0x12480084`, `0x8000183F`, `0x6C400340`, `0` to the table runner at `0x80002F30`,
-where the top nibble of each word is the opcode. Opcode 8 runs `0x80002DF4`, which writes `0` to parameter
-address `0x02480048` and then polls the word at `0x02480000` two hundred times before returning
-`0x20000000`; the runner ORs in the descriptor's index (`or r3,r3,r24` at `0x80003024`), so the code is
-`0x20000001`, and `0x80005A44` turns any nonzero into 7 and `0x8000A998` takes its fatal path. `0x02480000`
-lies outside the measured window - `probe209` scanned `0x034FFF00`-`0x035000FF` only - so the engine reads
-zero there and times out. `0x800022B4` is therefore still **not** reached, and what stands in the way is now
-that status word, not the mailbox, the block sum or the parameter window. Nothing was tuned to make any of
-these comparisons pass.
+The upload `0x800038CC` performs is called from `0x80005A40`, and the fourth of its five descriptor groups
+hands `0x12480084`, `0x8000183F`, `0x6C400340`, `0` to the table runner at `0x80002F30`, where the top nibble
+of each word is the opcode. Opcode 8 runs `0x80002DF4`, which writes `0` to parameter address `0x02480048`
+and then polls the word at `0x02480000` two hundred times before returning `0x20000000`; the runner ORs in
+the descriptor's index (`or r3,r3,r24` at `0x80003024`), so a failure is `0x20000001`, and `0x80005A44` turns
+any nonzero into 7 and `0x8000A998` takes its fatal path. The poll wants bits 8-11 of the status word set
+(`mtcrf 0x04` puts them in CR5 and `0x80002E50` branches back to the wait while they are zero) for more than
+a hundred consecutive reads.
+
+That status word is measured (`probe211`): `0x02480000` reads `0x0FFFF03F` at every frame boundary from
+before frame 30 through the init, and `0x0FFFF03F`/`0x0FFFF43F` from frame 593 on, so bit 10 (`0x400`) is
+the only bit that moves and `0x02480048` stays `0`. Both sides' code says what the bit is. The DSP's own
+program, dumped as 48-bit words by `probe215`, loads `0x0FFFF3BF` and `0x0FFFF03F` at `0x200EE`/`0x200EF` and
+loops at `0x200F1`-`0x20109` until `(DM(0x02480000) & 0x0FFFF3BF) == 0x0FFFF03F` - the same bit, waiting for
+it to be clear again before it serves the block. So the host's `0x0F` write to the command register
+`0x02480048` is what raises it, and `engine/bus.js` now does exactly that: the window holds the measured
+`0x0FFFF03F` and that write ORs in `0x400`. The clear side is the DSP's and is not modelled, so the engine's
+word stays set after the first command instead of alternating the way probe211 sees it in the main loop.
+
+With that the poll returns 0 and all five descriptor groups run, and the run then stopped in the core rather
+than the model: `0x80001158` is `isync` (`0x4C00012C`, opcode 19 xo 150), which `engine/ppc403.js` did not
+implement. It flushes the pipeline and has no architectural effect here, so it is a no-op now, and with it
+the run reaches the measured target - `node engine/m0.mjs --init` ends at `0x800022B4` with `lr` =
+`0x800022B4`, the `PC` `probe173` measured the machine sitting in the main loop. Nothing was tuned to make
+any comparison or descriptor pass.
 
 What that window holds is measured (`probe205`-`probe210`). The addresses the test passes are the SHARC's
 own data space: `:dsp1.spaces["data"]` reads `0x03500000` = `0x0001121A` (words `0x121A`, `0x0001`) and

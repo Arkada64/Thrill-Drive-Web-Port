@@ -87,9 +87,19 @@ export class Bus {
     // 0x000000E2 at the second (probe209). The first address's own initial byte is 0x00, which is why
     // the test's write of 0 to 0x03500000 leaves it reading 0x0001121A - the lane it writes is
     // already zero, not a write-protected register.
-    this.cgParam = new Uint32Array(0x100);
-    this.cgParam[0x00] = 0x0001121a; // 0x03500000
-    this.cgParam[0x02] = 0x04000000; // 0x03500002
+    // The board's own status word at 0x02480000 is the other measured address (probe211): 0x0FFFF03F at
+    // every frame boundary from before frame 30 through the init, then 0x0FFFF03F/0x0FFFF43F from frame
+    // 593 on. Bit 10 (0x400) is the handshake between the two sides, and both sides' code says so:
+    // 0x80002DF4 writes 0 to 0x02480048 and then requires bits 8-11 of this word to be set for more than a
+    // hundred consecutive reads, while the DSP's own program (0x200EE-0x20109, dumped by probe215) spins
+    // on `(DM(0x02480000) & 0x0FFFF3BF) == 0x0FFFF03F` - the same bit, waiting for it to clear again.
+    // A 0x0F write to the command register 0x02480048 raises it, and the board's answer is what the host's
+    // poll then reads; the clear side is the DSP's, which this engine does not run.
+    this.cgParam = new Map([
+      [0x03500000, 0x0001121a],
+      [0x03500002, 0x04000000],
+      [0x02480000, 0x0ffff03f],
+    ]);
     this.unmappedReads = new Map();
     this.unmappedWrites = new Map();
     this.reads7d00 = 0;
@@ -122,14 +132,15 @@ export class Bus {
   // address and reads its answer back from those two, packing `(w6 << 16) | w4` at 0x800062A4 -
   // which is why an answer of `w` is placed as `w & 0xFFFF` in the low pair and `w >>> 16` in the high.
   cgParamRead(addr) {
-    return this.cgParam[addr & 0xff];
+    return this.cgParam.get(addr >>> 0) || 0;
   }
 
   cgParamWrite(addr, value) {
-    const i = addr & 0xff;
+    addr >>>= 0;
     const shift = 8 * (3 - (addr & 3)); // the addressed lane, in the word's big-endian byte order
     const byte = (value >>> shift) & 0xff;
-    this.cgParam[i] = ((this.cgParam[i] & ~(0xff << shift)) | (byte << shift)) >>> 0;
+    const w = this.cgParamRead(addr);
+    this.cgParam.set(addr, ((w & ~(0xff << shift)) | (byte << shift)) >>> 0);
   }
 
   // The sum the host takes at 0x80006390 and the CG program takes at 0x20096: 0x1500 halfwords of
@@ -426,9 +437,14 @@ export class Bus {
           // The two parameter commands carry a word through the block (see cgParamRead): 0x0F stores
           // it in the window, 0x0E puts the window's word where 0x800061EC packs its answer from.
           if (arg === 0x0f) {
-            const addr = (this.shared[0] << 24) | (this.shared[1] << 16) | (this.shared[2] << 8) | this.shared[3];
-            const value = (this.shared[4] << 24) | (this.shared[5] << 16) | (this.shared[6] << 8) | this.shared[7];
-            this.cgParamWrite(addr >>> 0, value >>> 0);
+            const addr = ((this.shared[0] << 24) | (this.shared[1] << 16) | (this.shared[2] << 8) | this.shared[3]) >>> 0;
+            const value = ((this.shared[4] << 24) | (this.shared[5] << 16) | (this.shared[6] << 8) | this.shared[7]) >>> 0;
+            this.cgParamWrite(addr, value);
+            // 0x02480048 is the host's command register for the status word at 0x02480000: a write there
+            // raises the pending bit (0x400) that 0x80002DF4's poll waits for (see cgParam).
+            if (addr === 0x02480048) {
+              this.cgParam.set(0x02480000, (this.cgParamRead(0x02480000) | 0x400) >>> 0);
+            }
           } else if (arg === 0x0e) {
             const addr = (this.shared[0] << 24) | (this.shared[1] << 16) | (this.shared[2] << 8) | this.shared[3];
             const w = this.cgParamRead(addr >>> 0);
