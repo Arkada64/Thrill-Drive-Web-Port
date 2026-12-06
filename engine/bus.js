@@ -50,7 +50,17 @@ export class Bus {
     // The CG comm register as measured in probes 191-196: the host's own command in lane 0 and, in
     // lane 3, the DSP's byte, which the CG program's loop produces from the host's writes (read path).
     // Lane 1 is a constant and lane 2 is zero on the read side.
-    this.cgCommand = 0;
+    // CG board ↔ PPC mailbox, split the way konppc_device keeps it: our byte goes to the SHARC
+    // (cgPpcByte, what the DSP reads at its port 0) and the SHARC's byte is what the PPC reads back
+    // (cgSharcByte). cgState is m_dsp_state, returned in bits 16-23 of the same read.
+    this.cgPpcByte = 0;
+    this.cgSharcByte = 0x82;
+    this.cgState = 0x80; // m_dsp_state at device_start
+    this.cgSharedBank = 0; // m_dsp_shared_ram_bank, from bit 0 of a write at +0
+    this.cgDspReset = true; // the DSP is held in reset until the guest releases it (bit 4 of a write at +0)
+    this.cgDspIrq0 = 0;
+    this.cgDspIrq1 = 0;
+    this.cgDsp3d = false; // m_enable_3d, from bit 6 of a write at +1
     // The DSP's byte as measured at the init: 0x00 until frame 487, 0x82 from frame 488 (probe197/198).
     // Each host write to this lane is one exchange and stores the DSP's answer here, so the guest's
     // reads only take it. Which exchange it is comes from the guest's own byte, not from a count:
@@ -66,7 +76,6 @@ export class Bus {
     // guest's own run leaves the loop instead of being taken for an iteration. That is what keeps a
     // repeated CG init working: it re-enters through the same 0x80006310 write, which this model
     // recognises from the byte rather than from how many writes came before.
-    this.cgLane3 = 0x82;
     this.cgPhase = 0;
     this.cgExpect = 0x7f;
     // Bit 7 of every answer is the shadow the guest will compare it against, and the DSP's echo that
@@ -152,13 +161,13 @@ export class Bus {
     return s;
   }
 
-  // No method drives lane 3 from the board's side, deliberately. In the machine that byte moves on its own -
-  // probe225 samples it changing on 27 of 62 frames while the handler's message pointer moved on 5, 23 of
-  // them with no post at all - but nothing observable here predicts when: it does not follow the message the
-  // handler posts (probe225) and it does not follow the DSP status word's bit 10 (probe226, equal on 8 of 83
-  // frames), and every tap over 0x780C0000 is blind, so the store and its rate cannot be measured. A flip
-  // invented for the engine's convenience used to live here; the poll's wait is now reported as blocked
-  // instead (see the README's *Running the main loop*).
+  // No method drives the SHARC-side byte from the board's side, deliberately. MAME's konppc.cpp writes
+  // m_dsp_comm_sharc from exactly one place - dsp_comm_sharc_w, the SHARC's own store to its port 0 at
+  // 0x3400000 - so there is no PPC-side event to key it on: the byte's schedule belongs to the SHARC program
+  // the guest uploads, which this engine does not run. (The probes agree where they can: probe225 sees it
+  // move on 27 of 62 frames while the handler's message pointer moves on 5, and probe226 finds no relation
+  // to the DSP's data-space status word.) A flip invented here once let the guest's poll pass; with the
+  // source read, the poll's wait is reported as blocked instead - see the README's *Running the main loop*.
 
   read8(a) {
     a >>>= 0;
@@ -322,12 +331,15 @@ export class Bus {
     // address fired zero times, so that traffic is not measured yet.
     if (a >= 0x780c0000 && a < 0x780c0004) {
       const off = a & 3;
-      if (off === 1) return 0x80;
+      // MAME's konppc_device::cgboard_dsp_comm_r_ppc returns one word for the whole four-byte range:
+      //     m_dsp_comm_sharc[board][0] | (m_dsp_state[board] << 16)
+      // so the PPC reads the SHARC's byte at +3, the DSP state at +1, zero in the two unused lanes - and
+      // its own byte (m_dsp_comm_ppc) is not readable through this window at all. The state starts at
+      // 0x80 (device_start) and only gains 0x10 from the PPC's write at +0 (see the write side).
+      if (off === 1) return this.cgState & 0xff;
       if (off === 2) return 0x00;
-      // The DSP's byte is whatever its own last exchange stored (the write side below decides the
-      // phase); a read never advances it.
-      if (off === 3) return this.cgLane3 & 0xff;
-      return this.cgCommand;
+      if (off === 3) return this.cgSharcByte & 0xff;
+      return 0x00;
     }
     if (a >= 0x74000000 && a < 0x74080000) return 0;
     if (a >= 0x7a000000 && a < 0x7c000000) return 0;
@@ -404,10 +416,26 @@ export class Bus {
     // reads back is the DSP's answer, modelled here.
     if (a >= 0x780c0000 && a < 0x780c0004) {
       const off = a & 3;
-      if (off === 0) { this.cgCommand = v; return; }
-      // One host write is one exchange, and the guest's byte says which one it is (see cgPhase above).
-      // The DSP's answer is stored here, so the guest's reads - the handshake compare at 0x80004610 and
-      // the two checksum reads - simply take it.
+      // MAME's konppc_device::cgboard_dsp_comm_w_ppc decodes this word by byte lane:
+      //   +0  bit 0 = shared-RAM bank, bit 1/2 = the DSP's IRQ0/IRQ1 lines, bit 4 clear = DSP held in
+      //       reset, bit 5 = PCI register select, bit 7 sets m_dsp_state |= 0x10
+      //   +1  bit 6 = m_enable_3d
+      //   +3  the byte the SHARC reads at its port 0 (m_dsp_comm_ppc)
+      // None of the control bits come back through this window, and the DSP is not run here, so they are
+      // recorded rather than acted on - except the state bit, which the read side returns.
+      if (off === 0) {
+        this.cgSharedBank = v & 1;
+        this.cgDspIrq0 = (v >> 1) & 1;
+        this.cgDspIrq1 = (v >> 2) & 1;
+        this.cgDspReset = ((v >> 4) & 1) === 0;
+        if (v & 0x80) this.cgState = (this.cgState | 0x10) & 0xff;
+        return;
+      }
+      if (off === 1) { this.cgDsp3d = ((v >> 6) & 1) !== 0; return; }
+      // One host write at +3 is one exchange, and the guest's byte says which one it is (see cgPhase
+      // above). The answer computed here is the engine's stand-in for the SHARC program's own store to
+      // its port 0 (dsp_comm_sharc_w), which is the only thing that writes m_dsp_comm_sharc in MAME; it
+      // lands in cgSharcByte, the latch the read side returns.
       if (off === 3) {
         const arg = v & 0x7f;
         let data;
@@ -470,9 +498,10 @@ export class Bus {
             this.shared[6] = w >>> 24; this.shared[7] = (w >>> 16) & 0xff;
           }
         }
-        this.cgLane3 = data & 0xff;
+        this.cgPpcByte = v & 0xff;
+        this.cgSharcByte = data & 0xff;
         // Diagnostic hook for the runner (M0_CGLOG): one exchange, the guest's byte and the answer stored.
-        if (this.onCgWrite) this.onCgWrite(v & 0xff, this.cgLane3);
+        if (this.onCgWrite) this.onCgWrite(v & 0xff, this.cgSharcByte);
         return;
       }
       return;

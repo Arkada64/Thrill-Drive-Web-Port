@@ -39,8 +39,8 @@ machine's, not constructed. `node engine/m0.mjs --ready` releases the poll at `0
 **Working.** The full boot chain to the main loop at `0x800022B4`, and the loop itself with the board's
 per-frame interrupt (`M0_AFTER=<n>`, see *Running the main loop* below). Not yet: anything the game does
 through that loop - the guest's first CG send after entering it never completes, because the mailbox byte
-that send waits on is not modelled (same section), so the frame interrupt runs and everything past that
-wait does not.
+that send waits on is written only by the board's SHARC in MAME and this engine does not run the SHARC
+(same section), so the frame interrupt runs and everything past that wait does not.
 
 `probe163` now measures the init's entry state from MAME (a fetch tap on `0x80002184`):
 `cr=48000F21 lr=80000820 r1=803FFFC0 r2=80247AA4 r6=80000004 r7=00000040`, every other GPR zero.
@@ -335,15 +335,33 @@ guest enters the loop - the frame where MAME's first interrupt lands, 591 - and 
 the acknowledge store the handler makes at `0x7D010007`. 365 frames of the loop take `[0x80250034]` from
 `0xFFFFFFFF` to `0x16C`, one increment per interrupt, the rate MAME shows.
 
-The mailbox byte `0x780C0003` is where the model stops, and the engine now reports that instead of papering
-over it. `probe225` samples the byte against the handler's own traffic over 62 frames: it moves on 27 of
-them while the message pointer at `[channel+0x18]` moves on 5, and 23 of those 27 had no post at all - so it
-is not the answer to the message the handler posts. `probe226` samples it against the DSP status word's bit
-10, the other board-side state the engine models: they agree on 8 of 83 frames. Nothing observable predicts
-the byte, and no tap can catch it either - `probe223` counts zero reads of it for the entire run, including
-the boot's upload where it is read continuously, and `probe224`'s RAM tap counts 7 writes over 365 counter
-increments. An earlier revision flipped it once per frame so the poll could pass; that rate was invented,
-and it is gone.
+MAME's own source says where that byte comes from, and it is not the PPC. `src/mame/konami/hornet.cpp` maps
+`0x780c0000`-`0x780c0003` to `konppc_device::cgboard_dsp_comm_r_ppc`/`_w_ppc`, and `konppc.cpp` composes the
+read as `m_dsp_comm_sharc[board][0] | (m_dsp_state[board] << 16)`: the PPC sees the SHARC's byte at `+3`, the
+DSP state at `+1` (0x80 from `device_start`, gaining 0x10 when the PPC writes bit 7 at `+0`), zero at `+0`
+and `+2`, and *never* its own byte - `m_dsp_comm_ppc`, which a write at `+3` fills, is only readable by the
+SHARC. The single thing that writes the byte the poll waits on is `dsp_comm_sharc_w`, the SHARC's own store
+to its port 0 at `0x3400000`. So the poll cannot be satisfied from the PPC side at all: in the machine the
+SHARC program - the one `probe215` dumped - moves that byte on its own schedule, and this engine does not run
+the SHARC. MAME does, which is why the byte moves there.
+
+That also settles what probes 221-226 could not see. The writes `probe222` never caught are the SHARC's,
+made into konppc's state rather than through the PPC's program space, so a program-space tap cannot count
+them; the reads `probe223` never caught are the same address, served by a device callback instead of RAM.
+`probe226` compared the byte against the DSP's data-space word `0x02480000`, which is a different store (the
+SHARC's own RAM), so the 75-of-83 disagreement is expected and says nothing about the mailbox. `probe225` is
+also explained: the byte is not tied to the handler's message because the handler is not the one writing it.
+Where a probe was simply wrong: `probe221` reported lane 3 and the tag equal at every frame boundary it
+sampled, and `probe225` shows them differing (`lane3` = 0x80 against a tag of 0x00) on frames 609-614 - the
+poll really does wait. Where our own bus was wrong: it returned the PPC's byte at `+0` and a hardcoded 0x80
+at `+1`; both now follow the source, and a write at `+0` is decoded into the bank, DSP reset and IRQ lines
+it actually controls. An earlier revision flipped the byte once per frame so the poll could pass; that rate
+was invented, and it is gone.
+
+MAME's authors hit this same register: the tail of `hornet.cpp` notes that every hang they could find
+"involve[s] the 0x780c0003 register not returning how the game expected (checks against bit 7 and/or bit 6
+and loops while non-zero)", and patches Teraburst around it, with Thrill Drive itself still flagged
+`MACHINE_NOT_WORKING`. Leaving this poll blocked is the honest state until the SHARC runs here too.
 
 What that blocks is precise. The guest reaches the loop and takes the frame interrupt normally - 73 of them
 over 40M steps, with `[0x80250034]` stepping once per interrupt, the rate MAME shows - but the first CG send

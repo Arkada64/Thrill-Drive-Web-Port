@@ -218,9 +218,9 @@ try {
       }
     }
     if (pc === 0x800022b4 && !irqArmed) { irqArmed = true; nextIrq = cpu.tb + FRAME_TICKS; }
-    // Only the interrupt is modelled: the listener's mailbox byte is not driven from this side, because no
-    // observable predicts it (see bus.js and the README). The handler therefore stops at 0x8007E964 after
-    // the first frame, and with EE left clear no further interrupt is taken - the run reports that below.
+    // Only the interrupt is modelled: the mailbox byte its handler waits on is written by the board's SHARC
+    // in MAME (dsp_comm_sharc_w), never by the PPC, so a run without the SHARC leaves that wait blocked - the
+    // guest parks at 0x8007E964. See bus.js and the README's *Running the main loop*.
     if (irqArmed && cpu.tb >= nextIrq) {
       cpu.raiseExternal(CG_IRQ);
       nextIrq += FRAME_TICKS;
@@ -299,7 +299,7 @@ if (cgLog) {
 }
 console.log(`[m0] watched hits: ${[...hits.entries()].map(([a, n]) => `0x${a.toString(16)}x${n}`).join(' ') || 'none'}`);
 console.log(`[m0] sysreg port reads ${bus.reads7d00}, watchdog kicks ${bus.watchdogWrites}, LEDs 0x${bus.led.toString(16)}`);
-console.log(`[m0] CG comm: host command 0x${bus.cgCommand.toString(16)}, lane 3 0x${bus.cgLane3.toString(16)} (the DSP's last answer; lane 3's phases are keyed on the guest's byte, see bus.js; lane 1 reads 0x80)`);
+console.log(`[m0] CG comm: ppc byte 0x${bus.cgPpcByte.toString(16)}, sharc byte 0x${bus.cgSharcByte.toString(16)}, dsp state 0x${bus.cgState.toString(16)}, shared bank ${bus.cgSharedBank}, dsp ${bus.cgDspReset ? 'held in reset' : 'released'}`);
 console.log(`[m0] LAN board: ${bus.lanBytes} bytes uploaded, last byte 0x${bus.lanByte.toString(16)}, command 0x${bus.lanCommand.toString(16)}`);
 console.log(`[m0] unmapped reads: ${bus.top(bus.unmappedReads) || 'none'}`);
 console.log(`[m0] unmapped writes: ${bus.top(bus.unmappedWrites) || 'none'}`);
