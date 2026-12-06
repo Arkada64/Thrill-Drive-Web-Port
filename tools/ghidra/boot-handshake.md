@@ -6443,12 +6443,48 @@ Consumption is now triggered where the guest finishes a frame's list (the cursor
 terminator in `0x80009050`, `0x80009078`/`0x8000907C`) and gated on the frame loop having started;
 the bank flip is *not* a per-frame event, which the earlier wiring assumed.
 
-Measured on the boot run at 219 frames (`M0_AFTER=120000000`): `[0x80250000] = 1`, so `0x8000202C`
+Measured on the boot run at 219 frames (`M0_AFTER=120000000`, the pre-USTAT1 run that still reached
+`0x800022B4`; the current build halts first, below): `[0x80250000] = 1`, so `0x8000202C`
 takes its counter path and reaches `0x80002084`, but the branch at `0x8000208C` takes
 `0x80008F78` every frame - never `0x80009050` - and the channel block at `0x803E5E2C` is untouched:
 `[CH+0xC] = 0`, `[CH+0xC4] = 0`, `[CH+8] = 0`, `[CH+0x14..] = 0`, `[CH+0xF4] = 0`. So no display
 script is installed and no list is built; the frame-611 list belongs to a later game state than
 this run reaches.
+
+**What that branch tests.** Not a state word of its own: `0x80002084` calls `0x800090A8`, which is a
+bare `b 0x800065B0`, so its return is the mailbox compare - `lbz r3,[0x780C0003]` (the code builds
+the address as `0x780C7EC0 - 0x7EBD`), `lbz r4,[descriptor+0x24]` (the tag, through `[[r2+8]]`),
+`xor`, then `rlwinm r3,r3,0,24,25`, i.e. `(byte ^ tag) & 0xC0`. Nonzero branches at `0x8000208C` to
+`0x80008F78` (the cursor reset, nothing appended); zero falls to `0x80009050` (the terminator and the
+bank flip that hand the list to the DSP). Three gates precede it: `[[r2]]` = `[0x80250000]` nonzero
+(`0x80002030`/`0x80002040`, else `b 0x80006720` and out), the counter `[0x80250034]` with bit 31
+clear after its increment (`mtcrf 0x1` + `bso cr7` at `0x80002070`/`0x80002074`, so an even counter
+value), and `[0x80250006]` (`global+2`) zero (`0x80002078`/`0x80002080`).
+
+Why it failed then, and what the current build does, measured with the guest code itself: a probe
+runs `0x8000202C` from `ram.bin` with `[[r2]] = 1`, counter 1 so the increment gives 2, `global+2 = 0`
+and the tag word at `0x80250330` set to `0x80003103` (`0x80`), varying only the byte at `0x780C0003`:
+
+| byte at `0x780C0003` | tag | `(byte^tag)&0xC0` | branch |
+|---|---|---|---|
+| `0x8C` (tag-sourced bit 7, §70.4) | `0x80` | `0x00` | `0x80009050` |
+| `0x0C` (written-byte bit 7, the old model) | `0x80` | `0x80` | `0x80008F78` |
+| `0x80` | `0x80` | `0x00` | `0x80009050` |
+| `0x4C` (a walk's end status) | `0x80` | `0xC0` | `0x80008F78` |
+
+So the bit-7 rule was the whole difference on that run: `ustat1`'s `0x0C` against the tag's `0x80` set
+bit 7 of the xor, and every frame skipped the list. With §70.4's answer (`0x80` when the tag's bit 7
+is set, bits 0-6 zero) the xor is zero and the branch takes `0x80009050` for that state.
+
+The current build runs the frames but still takes `0x80008F78`, for a different reason: the 2D init's
+own `0x80009050` call (`0x80050B08`) toggles the tag byte through `0x80006500`, so the tag reads
+`0x00` while the model's byte is still `0x80` - measured at the second hit of `0x8000208C`
+(`M0_STOP_N=2`): `r3 = 0x80`, `r31 = 0x80250004`, the word at `0x80250330` = `0x00003013` (tag `0x00`)
+and the lane-3 word at `0x780C0000` = `0x00800080` (byte `0x80`). The gating words are fine
+(`[0x80250000] = 1`, `[0x80250006] = 0`), so `0x80009050` is reached only when the DSP's byte carries
+the tag's bit 7 again. The board's byte is the SHARC's to write, and `probe225` caught it disagreeing
+with the tag (lane 3 `0x80`, tag `0x00`) on frames 609-614, so the model has to post the DSP's own
+bit-7 toggle rather than echo the tag at write time.
 
 The mailbox is not what stops it either: sampled at the wait, the tag at `[[r2+8]]+0x24` is
 `0x80` and the DSP's byte is `0x80`, so `(byte ^ tag) & 0xC0 = 0` and `0x800065B0` reports
@@ -6514,20 +6550,28 @@ What that implies: in the application era the DSP does not decode the host's byt
 written by the walk (`0x200AA`'s `BIT SET USTAT1 0x40`, `0x200D4`'s `BIT TOGGLE USTAT1 0x80`),
 independent of what the host wrote. probe214's `0x0C` at `0x03400000` is that status, not a command
 the DSP dispatched. The bus's mailbox model therefore should take its app-era answers from the
-USTAT1 writes the walk makes, and the `0x20026` table stays unported because nothing reaches it.
+USTAT1 writes the walk makes - bit 7's source is the channel's tag, not USTAT1 (§70.4) - and the
+`0x20026` table stays unported because nothing reaches it.
 
-### 70.3 The engine's app-era answers, taken from USTAT1
+### 70.3 The engine's app-era answers, and the assert they reach
 
-The engine now answers as the walk does instead of decoding the host's byte:
+**The assert no longer fires; the measurements in this section are the state before §70.4 corrected
+the answer's low bits.** On that build the 2D init's assert halted the boot. With §70.4's answer the
+same assert returns `0`, `0x80003E34` completes, and the run reaches `0x800022B4` with 219 frame
+interrupts and `[0x80250034] = 0xDA` (§70.4).
 
-- `engine/sharc.js`: the end handler sets bit 6 (`0x200AA`'s `BIT SET USTAT1 0x40`) before the
-  toggle-and-store at `0x200D4`/`0x200D5`, so a finished walk leaves `ustat1` at `0xCC` (first) and
-  `0x4C` (next), not the old `0x8C`;
+The answer the walk implies, as §70.4 settles it - bit 7 from the channel's tag, bits 0-6 zero:
+
+- `engine/sharc.js`: USTAT1 rests at zero; the end handler sets bit 6 (`0x200AA`'s `BIT SET USTAT1
+  0x40`) before the toggle-and-store at `0x200D4`/`0x200D5` and clears it at `0x200D0`, so a finished
+  walk leaves `ustat1` at `0xC0` (first) and `0x40` (next);
 - `engine/bus.js`: once the loader's block sum has gone out (`cgPhase` 2 completes, `cgAppRunning`),
-  a command's answer is `this.sharc.ustat1 & 0xff`. The loader era's exchanges are untouched, since
-  that is when the guest is talking to `0x20086`'s loop, not to the application.
+  a command's answer is the channel's tag in bit 7 with bits 0-6 zero - `0x80`/`0x00` on this boot.
+  The loader era's exchanges are untouched, since that is when the guest is talking to `0x20086`'s
+  loop, not to the application.
 
-**Measured, `M0_MAX=400000000 M0_AFTER=120000000 node engine/m0.mjs --init`:**
+**Measured on the USTAT1-answers build this section describes (superseded; §70.4 reruns it),
+`M0_MAX=400000000 M0_AFTER=120000000 node engine/m0.mjs --init`:**
 
 | | previous answers | USTAT1 answers |
 |---|---|---|
@@ -6541,8 +6585,9 @@ some point before 336,592,896 steps the guest is inside `0x8000A980` - the routi
 record as an assert (§18, called from `0x80050AE4` in the 2D init) - with `PC` and `lr` at
 `0x8000A9AC` and the `udelay` loop at `0x8000AA10`, i.e. it fails a check and asserts.
 
-**The halt is not the `0x800065B0` wait, and this correction replaces an earlier guess.**
-`0x800065B0` - the wait that compares bits 6-7 of the DSP's byte with the tag at `[CH+0x24]` - is
+**The halt is not the `0x800065B0` test, and this correction replaces an earlier guess.**
+`0x800065B0` - a bare comparison of bits 6-7 of the DSP's byte with the tag at `[CH+0x24]`, with no
+retry of its own (`rlwinm` then `blr`, returning `(byte ^ tag) & 0xC0`) - is
 **never executed** in this run: `M0_STOP=0x800065b0` spends the whole 400,000,000-step budget without
 firing, and the run's own watch list never sees it either. It sits after the main loop is entered,
 which never happens. The assert's own words at `0x8000A980` say where the check is:
@@ -6591,10 +6636,12 @@ fails:
 | 0xA, 0xB | the two `0x800040E4` submits at `r28+0xF00` (`0x240`/`0x27C0`, then `0x2800`/`0x2800`) |
 | 0 | all of them passed |
 
-**Which check fails, measured.** `M0_STOP=0x80005a34`, the instruction after `bl 0x80003E34`, gives
-`r3 = 0x20000000`; `M0_RING=1` shows that value coming from `0x800046F8` and leaving `0x80003E34`
-through its first `cmpwi` (`0x80003F24`) and its `bne` to the common exit at `0x800040C0`, so the
-first sub-check fails before any of the `0x03500000` reads are reached. That sub-check is a
+**Which check fails, measured.** `M0_STOP=0x80005a34`, the instruction after `bl 0x80003E34`, leaves
+`0x80003E34` through its first `cmpwi` (`0x80003F24`) and its `bne` to the common exit at
+`0x800040C0`, so the first sub-check fails before any of the `0x03500000` reads are reached. The
+value it returns depends only on bit 7's source (§70.4): with the guest's written byte supplying
+it, `r3 = 0x20000000`, whose `M0_RING=1` trace comes from `0x800046F8`; with the tag supplying it,
+`r3 = 0x1000000C` from `0x800046E0`. Both leave through the same two instructions. That sub-check is a
 parameter-window write: `lis r3,0x340; addic r3,r3,0x1` = `0x03400001`, `li r4,4`,
 `bl 0x8000614C`, and its return is passed straight out. `0x8000614C` stores command `0x0F` and the
 address and word halves into `0x780C7F80`-`0x780C7F8C`, toggles the channel's tag byte `[CH+0x24]`
@@ -6609,11 +6656,13 @@ are zero (`rlwinm.` at `0x800046D8`) - returning `0` then, and `0x10000000 | ans
 two conditions are therefore "bit 7 equals the tag" and "bits 0-6 are zero", i.e. exactly `0x80`
 while the tag's bit 7 is set.
 
-Measured at the timeout (`M0_STOP=0x800046f8`, step 176,342,799): `r29 = 5`, `r31 = 6`, `r8 = 0x0C`
+Measured at the timeout (`M0_STOP=0x800046f8`, step 176,342,799, with the written byte as bit 7's
+source): `r29 = 5`, `r31 = 6`, `r8 = 0x0C`
 - the answer byte - and `M0_DUMP=0x80250350` gives the channel pointer `0x8025030C`, whose word at
 `+0x24` reads `0x80003103`, so the tag byte is `0x80`. The answer `0x0C` fails both conditions: bit
 7 is clear against the tag's set bit, and bits 0-6 are `0x0C` rather than zero. The five retries are
-spent, the wait returns `0x20000000`, `0x80005910` returns `5`, and the assert halts.
+spent, the wait returns `0x20000000`, `0x80005910` returns `5`, and the assert halts. With the tag
+supplying bit 7 that exit is not reached at all (§70.4).
 
 The wait the same routine makes for its `0x0D` write passes, which is what shows these are the two
 conditions being applied: `M0_STOP=0x800046d0 M0_STOP_N=1` - the first pass of this wait anywhere in
@@ -6621,52 +6670,49 @@ the boot, step 176,323,260 - has `r29 = 0x0A` (matching the `li r3,0xa` at `0x80
 `0x00` and `CR7`'s LT clear, so bit 7 matched the tag (whose bit 7 was clear then, the other side of
 the toggle) and bits 0-6 were zero, and it returned `0`.
 
-So the check that fails is `0x80003E34`'s first sub-check, the answer to the `0x0F` parameter-window
-write to `0x03400001`; the byte it wants there is the tag with bits 0-6 clear (`0x80` on this boot),
-and the engine answers `0x0C` (`wrote 0xf, answer 0xc`, §70.4). Its bit 7 comes from the byte the
-guest wrote to `0x780C0003` - the `0x0F` command, which carries no tag - rather than from the tag
-the guest toggles at `[CH+0x24]`, and its bits 0-6 are `0x0C` where the wait demands zero. What the
-real board answers on this exchange is not measured by this run.
+So the check that failed is `0x80003E34`'s first sub-check, the answer to the `0x0F`
+parameter-window write to `0x03400001`: the byte the wait wants there is the tag with bits 0-6 clear
+(`0x80` on this boot). That is what §70.4's answer now produces, so the wait returns `0`, the
+sub-check passes and the assert does not fire; the two intermediate builds (`0x0C` from USTAT1 alone,
+then `0x8C` with the tag in bit 7) are the measured steps that isolated the two conditions.
 
-### 70.4 The split answer: bits 0-6 from USTAT1, bit 7 from the guest's tag
+### 70.4 The split answer: bit 7 from the channel's tag, bits 0-6 zero
 
-The app-era answer is now `(ustat1 & 0x7F) | (the guest's own bit 7)` instead of `ustat1 & 0xFF`:
-bit 6 (and the rest of the low bits) come from the walk's `0x200AA`, bit 7 from the byte the guest
-wrote in the same exchange. The loader era's answers are unchanged, since that is the era of
-`0x20086`'s loop.
+The app-era answer is `tag & 0x80`, where the tag is the byte at `[[r2+8]+0x24]` - the byte
+`0x8000466C` compares against and `0x80006500`/`0x80006248` toggle. Its bits 0-6 are zero: the
+application's own byte is an idle status, not USTAT1's low bits. The loader era's answers are
+unchanged, since that is the era of `0x20086`'s loop.
 
-**Measured, `M0_MAX=400000000 M0_AFTER=120000000 node engine/m0.mjs --init`:** the target
-`0x800022B4` is **still not reached**, and the run ends in exactly the state §70.3's USTAT1-only row
-records - 400,000,000 steps, `PC = lr = 0x8000A9AC`, `r3 = 0x98A6800`, mailbox ppc `0x0F` / sharc
-`0x0C`, 0 walks, 0 records, no display script, `[0x80250000] = 0`, watchdog kicks 19,737. So the
-split changes nothing on this boot: what the halt rejects is the byte both of its halves produce
-(`0x0C`), not a difference between them (§70.3).
+**Why the low bits are zero, measured and decoded.**
 
-Why it changes nothing, measured:
+- **MAME's semantics.** `cgboard_dsp_comm_r_ppc` returns `m_dsp_comm_sharc` (the DSP's byte) and
+  `dsp_comm_sharc_r` returns `m_dsp_comm_ppc` (the host's byte). A SHARC *read* of `0x03400000`
+  therefore hands back the host's byte, so probe214's `0x0C` there is the host's last command, not
+  USTAT1 - the `0x0C` an earlier revision seeded USTAT1 with had no support.
+- **The dumped application's own stores.** unidasm over `p227-prog-2000.bin` lists every write to
+  port 0: `0x200AB` (`DM(0x03400000) = USTAT1`, after `0x200AA`'s `BIT SET USTAT1 0x40`) and `0x200D5`
+  (after the `0x200D4` `BIT TOGGLE USTAT1 0x80`, past the `RTI (DB)` delay slot). Nothing sets bits
+  0-4, and bit 6 is set only for the body of the walk-end handler, which clears it again at `0x200D0`.
+  Outside that window the byte is `0x00`/`0x80`.
+- **Lane 3, measured.** `0x00` until frame 487, `0x82` in the frame the application became executable,
+  then `0x80`/`0x00` from frame 490 (probe197/198), and `0x80` on frames 609-614 (probe225) - bits 0-6
+  zero in every sample. probe230's `0x0C` is the host's byte as the SHARC reads it, not lane 3.
+- **The guest's own demand.** `0x8000466C` accepts only when bits 0-6 are zero after the bit-7 match
+  (§70.3), which is exactly this byte.
 
-- **Bit 6 is never set, because `0x200AA` never runs.** A walk is what executes the end handler, and
-  this boot makes 0 walks (`dspWalks = 0`) - there is no display script, so no list is built. `ustat1`
-  therefore stays at `0x0C` and the answer's bits 0-6 are `0x0C` either way.
-- **Bit 7 is the guest's own, and the guest's byte has it clear.** `M0_CGLOG=1` logs the run's last
-  two exchanges: `wrote 0xD, answer 0x0` at step 176,320,007 and `wrote 0xF, answer 0x0C` at step
-  176,323,361. The second is the app-era branch, and with bit 7 clear the split puts bit 6 of the
-  answer at 0 and leaves `0x0C` - the same byte `ustat1 & 0xFF` gave.
+**Measured after the change, `M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init`:** the
+boot passes the 2D init and **reaches `0x800022B4`** - 335,311,086 steps, 219 external interrupts
+taken and raised, `[0x80250034] = 0xDA` (one per frame), `[0x80250000] = 1`, LAN 58,980 bytes, the
+self-test's exchanges at steps 182,257,612-182,280,920, and the last CG exchange `wrote 0xC, answer
+0x80` at step 197,204,912. `M0_STOP=0x800046f8` (the old timeout) never fires.
 
-So the answer the split produces here is byte-identical to the previous one - but the boot's halt is
-on a mailbox byte after all: `0x80005910`'s fourth test, the wait for the answer to the `0x0F` write
-to `0x03400001`, rejects the `0x0C` it gets, because bit 7 differs from the tag `0x80` at
-`[CH+0x24]` and bits 0-6 are not zero (§70.3).
-
-**What this settles and what it does not.** It settles that on a boot with no list the split is
-indistinguishable from the USTAT1-only answer, and that the byte it produces (`0x0C`) is the byte
-the guest's wait rejects - so what this boot fails on is the answer itself, not a difference between
-the split and the USTAT1-only answer. It does not settle which writer is right for bit 7: that needs
-a run that completes a walk, and this boot makes none, so a walk's `0xCC`/`0x4C` is still only what
-the port predicts from `0x200AA`/`0x200D4`, not a measured mailbox byte.
-
-It also shows that the guest's tag and the byte the guest writes are two different things: the `0x0F`
-command carries no tag, while the tag the guest toggles at `[CH+0x24]` (`0x80006248`) is `0x80`, and
-that is the byte `0x8000466C` compares against. The model takes bit 7 from the written byte
-(`v & 0x80`), so on this exchange it answers `0x0C` where the wait wants `0x80` (§70.3).
+**Still open: no list and no walk.** The display script is still empty (`base 0`, id 0, record 0),
+the run makes 0 walks, and at the frame path `0x8000208C` now returns `r3 = 0x80`: the byte at
+`0x780C0003` is `0x80` while the tag at `[CH+0x24]` is `0x00`. The tag moved because the 2D init
+calls `0x80009050` itself (`0x80050B08`), and that routine calls `0x80006500`, which does
+`lbz`/`xori 0x80`/`stb` on the tag byte; the model's byte only changes on a host write, so it freezes
+at the last exchange. On the machine the DSP toggles its own bit 7 at each walk end (`0x200D4`),
+which is what keeps the two in step. That is the next thing to model, not another change to this
+answer.
 
 Checks after the change: `verify-frame`, `verify-console`, `compare-frame` and `dsp-check` all exit 0.

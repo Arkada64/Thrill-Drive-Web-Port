@@ -249,8 +249,9 @@ alternates with the shadow, so leaving it clear left the first call matching (it
 and the second call spinning through all six waits to `0x20000000`, which `0x800064A4`'s `bge` treats as
 the error path. `engine/bus.js` now follows the guest's own shadow, which every loop exchange writes in its byte
 (`0x80004614` stores `shadow | arg2`): `0x80004590` toggles that shadow at `0x800045B8` before the read it
-compares, so the byte it reads back has to carry the *next* shadow, while a command's caller toggles it
-before sending and `0x8000466C` reads afterwards, so the status carries the shadow it toggled to. That is
+compares, so the byte it reads back has to carry the *next* shadow, while a command's caller toggles the
+channel's tag at `0x80006248` before sending and `0x8000466C` reads afterwards, so the status carries
+that tag as its bit 7 - the command byte itself has no tag in it. That is
 why the engine reads `0x49` and then `0xF9`: the same data fields (`0x49`, `0x79`), the second with its
 handshake bit set. The trace shows one wait per call, `0x800064AC` assembling `0x3CC9`, and the
 `beq` at `0x800064B8` taken with `r3 = 0x3CC9 = r23 & 0x3FFF`, so `0x800062D0` returns 0 there.
@@ -259,7 +260,7 @@ Which of those three answers the DSP gives is decided by the exchange the guest 
 many writes came before, so a second CG init behaves like the first: a write whose low seven bits are 0
 (the seed at `0x80006310`, the byte the routine read back) enters the loop, `arg2` walking `0x7F` down to
 `0` gives the iteration index `0x80 - arg2`, the write with `arg2 = 0` and the one after it are the two
-checksum bytes, and any other write is a command answered with the idle status byte. `engine/bus.js`
+checksum bytes, and any other write is a command answered from the app-era status (§70.4). `engine/bus.js`
 stores each answer at the write and tracks the `arg2` the loop needs next, so a run that does not continue
 the guest's countown leaves the loop rather than being taken for an iteration, and the phases never depend
 on a running total.
@@ -276,8 +277,10 @@ checks are: write `0` to `0x03500000` (`0x80003F34`), read `0x03500000` and requ
 `0x0350000F` (`0x8000403C`), checking every read-back, with error codes 1-5. The mailbox side of that is
 now modelled:
 `0x8000466C` needs `byte & 0x7F == 0` after the matching bit 7, so once the loop has left `0x20086` and
-sent its checksum, `engine/bus.js` returns the idle status byte `probe197` measured (`0x00`/`0x80`) instead
-of continuing the exchange index. The window itself is modelled too, from `probe205`-`probe210`:
+sent its checksum, `engine/bus.js` answers a command with the channel's tag in bit 7 and bits 0-6 zero
+(§70.4) - `0x80`/`0x00`, the shape `probe197` measured on the board - instead of continuing the
+exchange index. The wait's `& 0x7F == 0` is then met, the self-test passes, and the boot reaches the
+main loop at `0x800022B4`. The window itself is modelled too, from `probe205`-`probe210`:
 `engine/bus.js` holds a 0x100-word array based at `0x03500000`, seeded with the two words the first two
 checks read and nothing else; a `0x0E` read copies the addressed word into the block (`w & 0xFFFF` to
 `0x78000004`, `w >>> 16` to `0x78000006`, the halves `0x800061EC` packs its answer from at `0x800062A4`),

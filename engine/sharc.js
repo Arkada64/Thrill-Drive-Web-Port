@@ -88,11 +88,14 @@ export class SharcApp {
      *  `0x0FFFF03F` at rest, gaining `0x400` when the host posts a command. */
     this.status = 0x0ffff03f;
     /** Mailbox: the host's byte (what the DSP reads at `DM(0x03400000)`), the DSP's byte (what
-     *  the host reads at `0x780C0003`), and the USTAT1 the program toggles. probe214 read the
-     *  mailbox at `0x0C` in the main loop; the program changes bit 7 of USTAT1 per exchange
-     *  (`0x20093`/`0x20094` in the loader, `0x200D4`/`0x200D5` in the application's handler). */
+     *  the host reads at `0x780C0003`), and the USTAT1 the program toggles. The program's only USTAT1
+     *  writes are `BIT SET USTAT1 0x40`/`BIT CLEAR USTAT1 0x40` around the walk-end handler
+     *  (`0x200AA`/`0x200D0`) and the bit-7 toggles (`0x20093` in the loader, `0x200D4` at the end of
+     *  the application's handler), so it rests at zero. The `0x0C` an earlier revision seeded here
+     *  came from probe214's read of `0x03400000`, which konppc serves from `m_dsp_comm_ppc` - the
+     *  host's byte - and not from USTAT1 (`dsp_comm_sharc_r`); lane 3 measures `0x00`/`0x80`. */
     this.hostByte = 0;
-    this.ustat1 = 0x0c;
+    this.ustat1 = 0x00;
     this.sharcByte = 0x80; // probe197: 0x80 at rest
     /** Counters, so a run can report what was consumed rather than what was hoped for. */
     this.records = 0;

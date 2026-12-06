@@ -245,6 +245,19 @@ export class Bus {
     }
   }
 
+  // The channel's tag byte, `[[r2+8]+0x24]`, which the app-era answer's bit 7 takes and `0x8000466C`
+  // compares it against. r2 is the fixed SDA base 0x80247AA4 (the word the image holds at 0x8000001C,
+  // set up in m0.mjs), so `[r2+8]` is the slot at 0x80247AAC; the guest then loads that slot's word
+  // (0x80250350 on this boot) and its first word, the descriptor (0x8025030C), and uses `+0x24` as a
+  // byte: 0x8000614C's `xori 0x80` toggles it, 0x8000466C waits for the answer to match it.
+  cgTagByte() {
+    const holder = this.read32(0x80247aa4 + 8);
+    if (holder < RAM_BASE || holder >= RAM_BASE + RAM_SIZE) return 0;
+    const desc = this.read32(holder);
+    if (desc < RAM_BASE || desc >= RAM_BASE + RAM_SIZE) return 0;
+    return this.ram[desc - RAM_BASE + 0x24];
+  }
+
   // No method drives the SHARC-side byte from the board's side, deliberately. MAME's konppc.cpp writes
   // m_dsp_comm_sharc from exactly one place - dsp_comm_sharc_w, the SHARC's own store to its port 0 at
   // 0x3400000 - so there is no PPC-side event to key it on: the byte's schedule belongs to the SHARC program
@@ -562,20 +575,23 @@ export class Bus {
           this.cgExpect = 0x7f;
         } else {
           // The application does not decode the host's byte (probe230, boot-handshake.md §70.2): in its
-          // era nothing writes `m_dsp_comm_sharc` but the walk's own USTAT1 stores - `0x200AA`'s
-          // `BIT SET USTAT1 0x40` and `0x200D4`/`0x200D5`'s toggle-then-store. Bits 0-6 of the answer are
-          // therefore USTAT1's, bit 6 included.
-          // Bit 7 is taken from the guest's own tag, which is a choice this boot cannot check (§70.4):
-          // with no display script no walk runs, `0x200D4` never toggles, and the guest's byte carries
-          // bit 7 clear, so the answer is `0x0C` whichever source supplies that bit. A run that completes
-          // a walk is what would tell the two apart; until one is measured, the walk's `0xCC`/`0x4C` is
-          // only the port's prediction from those stores.
-          // Not by the wait at `0x800065B0`: it does compare bits 6-7 of this byte with `[CH+0x24]`, but
-          // it is measured never to execute on this boot (§70.3), so it justifies nothing here.
+          // era nothing writes `m_dsp_comm_sharc` but the walk-end handler's `DM(0x03400000) = USTAT1`
+          // (`0x200AB`, and the `0x200D5` past the `RTI` delay slot). That handler sets bit 6 at
+          // `0x200AA` and clears it at `0x200D0`, so the byte the host reads outside its body is
+          // `0x00`/`0x80` - bit 7 only, bits 0-6 zero. Probes agree: lane 3 read `0x00` until frame
+          // 487, `0x82` in the frame the app became executable, then `0x80`/`0x00` from frame 490
+          // (probe197/198), and `0x80` on frames 609-614 (probe225). The low bits are not USTAT1's
+          // `0x0C`: that byte is what the SHARC *reads* at `0x3400000` (probe214), which konppc serves
+          // from `m_dsp_comm_ppc` - the host's own byte - not from USTAT1 (`dsp_comm_sharc_r`).
+          // Bit 7 is the channel's tag byte, not the guest's written byte: the wait that consumes this
+          // answer (`0x8000466C`) accepts it only when its bit 7 equals `[CH+0x24]` and its bits 0-6 are
+          // zero (§70.3), and `0x80006248`'s `xori 0x80` is what moves that tag. The mailbox write itself
+          // carries no tag (the 0x0D/0x0E/0x0F commands), so taking bit 7 from it would compare the tag
+          // with a constant zero.
           // The two parameter commands still carry a word through the block (see cgParamRead): 0x0F stores
           // it in the window, 0x0E puts the window's word where 0x800061EC packs its answer from.
           if (this.cgAppRunning) {
-            data = (this.sharc.ustat1 & 0x7f) | (v & 0x80);
+            data = this.cgTagByte() & 0x80;
           } else {
             // Before the application runs the loader answers, and its replies are the shadow the guest
             // carries in its own byte (see the comment above cgPhase).
