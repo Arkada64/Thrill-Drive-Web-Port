@@ -5816,3 +5816,122 @@ mask.
   `0x24ACE`, `0x24AF2`) lie outside the reached set.
 - Re-derive with `tools/mame0289/dsp-map.py` (commands in its docstring); the dump and the
   disassembly text stay local.
+
+## 68. The command packet in shared RAM (probe229)
+
+67.2 established that the dispatch index is a packet word, not a register. probe229 reads that
+packet back out of `:dsp1`'s data space while the tile handler `0x207F6` is running, so the
+layout below is the data the DSP actually consumes, checked field by field against the
+registers it derives from that data.
+
+### 68.1 The block, and when it is walked
+
+The packet starts at `0x00400000` and is addressed one 16-bit half per address: `read_u16`
+at successive addresses returns exactly the words the handler's `DM(I4, M1)` reads, while
+`read_u32` returns the same half in each successive address. Each probe frame therefore dumps
+both views.
+
+- `0x20098` is the only place that loads the pointer: `I4 = 0x00400000`, then
+  `0x200A0: R0 = DM(I4, M1)` - **word 0 is the index of the first handler**.
+- `0x20098` is the target of interrupt vector `0x2001C`, patched at `0x20091` from the word
+  at `0x20097` (`JUMP (0x00020098)`); vectors `0x20016` and `0x20017` receive
+  `JUMP 0x20092` and `RTI`.
+- between walks the DSP idles at `0x2003B: IDLE` / `0x2003C: JUMP (0x0002003B)` and keeps the
+  pointer's end value: frames 605-606 read `I4 = 0x0040234E`, frames 607-608 `0x00402E19`.
+- a walk is not restarted at a frame boundary. Frames 609-614 all sit in the copy loop
+  (`PC = 0x20815`) with the pointer at `0x400073`, `0x4000D5`, `0x400153`, `0x400233`,
+  `0x4002B1`, `0x400383` - one walk advancing across those frames.
+
+### 68.2 Records: arguments, then the next index
+
+Word 0 is an index. A handler then reads its arguments from the same pointer, and **its last
+read is the next index**. In the tile handler that is `0x2080B`:
+`R0 = FEXT R0 BY 8:8, R14 = DM(I4, M1)`, then `0x2081C: I0 = R14` and
+`0x2081F: I14 = DM(0x00028283, I0)`. So the block is a linear list of records, each ending
+with the next record's handler, and the pointer advances by exactly one record per dispatch.
+That is what the samples show: `I4 - 0x11` is an exact multiple of 14 for frames 609-614.
+
+### 68.3 A walk's prefix, measured
+
+The first 17 words are identical at frames 609-614 and decode as four hops:
+
+| words | index | handler | record |
+|---|---|---|---|
+| 0 | `0x0002` | `0x20122` | a hop: reads the next index (`0x400001 = 0x0003`) and writes 0 to the Voodoo word `0x240004A` in the jump's delay slot |
+| 1 | `0x0003` | `0x2012A` | 7 words: `0x0100`, `0x00C0`, `0x0100`, `0x00C0`, `0xFE45`, `0xFE45`, next = `0x0001` |
+| 2-8 | | | `0x2400046` from `(M6 + I1)` and `(M6 - I1)`, `0x2400047` from `(M7 + I2)` and `(M7 - I2)`, with `M6 = w0 = 256`, `I1 = w2 = 256`, `M7 = w1 = 192`, `I2 = w3 = 192`; the `-443` pair feeds the projection state at `0x28220` |
+| 9-0x10 | `0x0001` | `0x2010F` | 8 words: writes `0x2400044`, `0x2400052`, `0x240004C`, `0x2400049`, then overwrites `0x240004C` with 0 and `0x2400044` with its third value in the jump's delay slots, next = `0x0042` |
+| 0x11- | `0x0042` | `0x207F6` | 14-word tile records, each ending `0x0042`, so the handler re-dispatches itself |
+
+`0x200A0` consumes word 0, so the first handler starts reading at word 1 and the prefix ends
+at word `0x10`, which is the index `0x2010F` reads last. 17 + 14k matches every pointer
+sample: `0x73 = 17 + 14*7`, `0xD5 = 17 + 14*14`, `0x153 = 17 + 14*23`, `0x233 = 17 + 14*39`,
+`0x2B1 = 17 + 14*48`, `0x383 = 17 + 14*63`.
+
+The `0x2012A` pair pattern is consistent with a 512x384 clip window (256 + 256, 192 + 192 -
+the game's screen size), but the `FEXT`/`OR LSHIFT` composition at `0x2015B`-`0x20161` was
+not traced bit by bit, so that is an inference from the inputs, not a measured register
+value.
+
+### 68.4 The tile record: index `0x42`, handler `0x207F6`
+
+Fourteen words, read in order by `0x207F9`-`0x2080B`. Pairs are stored high half first: the
+`R11 = R11 OR LSHIFT R0 BY 16` composition makes the first read of a pair bits 31..16.
+
+| offset | width | use in the handler | destination |
+|---|---|---|---|
+| 0-1 | 32 | first parameter, `R11` | `0x24802C0` (`DM(0xC0, I1)` with `I1 = 0x2480200`) |
+| 2-3 | 32 | second parameter, `R12` | `0x24802C1` |
+| 4-5 | 32 | third parameter, `R13`; `(value - 1) != 0` also selects the bit-unpacking copy path at `0x20823` instead of the byte copy at `0x20811` | `0x24802C3` |
+| 6-7 | 32 | CG ROM source offset: `I2 = 0x03600000 + value` (`0x20807`) | source of the copy |
+| 8-9 | 32 | VRAM destination: `I1 = R2` (`0x20811`), rows step by `M7 = 0x80` | destination of the copy |
+| 10 | low byte | pixel stride `M6`, used as `DM(I0, M6)` per pixel | |
+| 11 | low byte | width - 1: the outer loop count is `R3 = value + 1` | |
+| 11 | high byte | height: the inner loop count `R0` | |
+| 12 | 16 | format selector `R13`; 0 takes the byte path | |
+| 13 | 16 | next index `R14`; `0x0042` re-enters this handler | |
+
+One record, from the frame-611 dump, at `0x40011B`:
+
+```
+0000 0A00 | 0030 0104 | 0007 9000 | 000B 456A | 0260 8000 | 0001 | 403F | 0000 | 0042
+```
+
+which reads: source `0x03600000 + 0x000B456A`, destination `0x02608000`, stride 1, 64 wide
+(`0x3F + 1`) by 64 high (`0x40`), format 0, next index `0x42`. The registers sampled at that
+frame agree field by field: `R2 = 0x02608000` (destination), `M6 = 1` (stride), `R13 = 0`
+(format), `R14 = 0x42` (index), `I2 = 0x036B68AA` (a source offset already advanced), and
+`I4 = 0x400233` is that record's end plus one.
+
+The next record at `0x400129` is `0x000B556A` / `0x02618000` / stride 1 / 32x16 / format 0 /
+index `0x42`, and the frame-610 sample was executing it (`R2 = 0x02610000`,
+`I2 = 0x036B170A`).
+
+In every tile record in these dumps the first parameter is `0x00000A00`, the second is either
+`0x00000208` or `0x00300104`, and the third varies in the `0x33000`-`0x77000` range - another
+offset in the same window the copy reads. What the hardware does with those three values is
+not established; the record supplies them, and that is all this section claims.
+
+### 68.5 How a walk ends
+
+A record whose index is `0` dispatches to `0x200AA`: it writes `0xEEE0` to the mailbox word
+`0x407FF2`, calls the synchronisation helper, reads eight words back from `0x2480053` into
+`0x400012` (plus one status word to `0x400010`) and returns with `RTI` at `0x200D3`, so the
+walk ends and the DSP returns to the `IDLE` loop. Between walks the mailbox reads
+`0x407FF0`/`0x407FF1` = `0x0FFFF03F`, `0x0FFFF07F`, `0x0FFFF43F` or `0x0FFFF47F` (the last
+status word the helper read from `0x2480000`) and `0x407FF2 = 0xEEE6`.
+
+Those reply writes land at `0x400010`-`0x400033`, inside the list area, so a walk that
+reaches the idle handler overwrites part of the block. That does not corrupt the next walk
+only if the host rebuilds the list each time, which is inferred from the addresses, not yet
+from watching the host write it.
+
+### 68.6 What this does not settle
+
+- The three parameters written to `0x24802C0`/`C1`/`C3` are values, not meanings.
+- Whether a walk starts on the frame interrupt alone: the vector `0x2001C` carries the
+  restart, but frames 605-606 sit in `IDLE` with the pointer unchanged, so no new walk began
+  on those frame boundaries.
+- The 17-word prefix is the same at all six dumped frames; whether the host ever sends a
+  different one is not measured.
+- The `0x2010F` record's four 32-bit values are recorded only by destination.
