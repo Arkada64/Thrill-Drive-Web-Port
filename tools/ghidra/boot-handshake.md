@@ -6458,3 +6458,40 @@ reads the host's byte, masks it to seven bits and dispatches through the table o
 `0x0C`, the byte the main loop sends first, is `0x00020007`. Porting that dispatch and the handlers
 it selects is the next piece; the record handlers below are only reached once the game asks for a
 list.
+
+### 70.1 The mailbox dispatch table, read from the application image
+
+`0x2001C` is the application's mailbox entry: `JUMP (0x00020098)`, `BIT CLEAR USTAT1 0x40`,
+`I4 = 0x00400000`, `R0 = DM(0x03400000)`, `R0 = FEXT R0 BY 0:7`, `I15 = R0`,
+`PX = PM(0x00020026, I15)`, `I15 = PX2`, `JUMP (M8, I15)`. Twenty-one words follow at
+`0x20026`-`0x2003A` and then `IDLE` at `0x2003B`, so the host's byte is a table index `0x00`-`0x14`.
+
+Read out of `dumps/p227-prog-2000.bin` (each word's bits 47..16, the value `PX2` yields):
+
+| byte | target | byte | target | byte | target |
+|---|---|---|---|---|---|
+| `0x00` | `0x000200C9` | `0x07` | `0x0002012D` | `0x0E` | `0x00020282` |
+| `0x01` | `0x000200FE` | `0x08` | `0x00020176` | `0x0F` | `0x0002028C` |
+| `0x02` | `0x0002010E` | `0x09` | `0x0002019B` | `0x10` | `0x000202F9` |
+| `0x03` | `0x00020113` | `0x0A` | `0x000201DC` | `0x11` | `0x000202EE` |
+| `0x04` | `0x00020116` | `0x0B` | `0x000201DE` | `0x12` | `0x000202C5` |
+| `0x05` | `0x00020119` | `0x0C` | `0x00020007` | `0x13` | `0x000202BC` |
+| `0x06` | `0x00020121` | `0x0D` | `0x00020238` | `0x14` | `0x00020298` |
+
+**Where this stops.** `0x0C` is the one entry that lands on a real routine entry: `0x20007`, the
+program loader (`I1 = 0x00400000`, the three-halfword header, `PM(I15, M9) = PX`,
+`JUMP (M8, I15)`) - a coherent answer for "the host has staged a program". The rest do not
+resolve to entries that can be accounted for:
+
+- `0x00` -> `0x000200C9`, which is *inside* the DMA/copy routine that starts at `0x200B2`
+  (`R1 = DM(0xFFFFFFEA, I6)`), not an entry;
+- `0x02` -> `0x0002010E`, the `RTS` that ends the helper at `0x200F1`;
+- `0x06` -> `0x00020121`, the delay slot after `0x20120`;
+- `0x03`-`0x05` -> `0x20113`, `0x20116`, `0x20119`, i.e. three words into the index-1 record
+  handler (`0x2010F`), which is a record walker, not a mailbox command.
+
+Because most entries land a word or two inside known routines rather than on their entries, the
+reading of the table (`PX2` = bits 47..16, one word per byte) is not established, and neither is
+what those bytes mean. Nothing was wired live on this basis: a wrong table would answer the guest
+with the wrong byte and hide the real work. The first byte that cannot be accounted for is `0x00`
+(target `0x000200C9`, mid-routine); `0x0C` is the only one that decodes to a routine entry.
