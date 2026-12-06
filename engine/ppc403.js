@@ -249,8 +249,12 @@ export class PPC403 {
         return;
       }
       case 10: case 11: { // cmpli / cmpi
+        // cmpi's immediate is sign-extended, cmpli's is zero-extended. Passing the raw 16 bits to a
+        // signed compare made `cmpwi cr1,r3,-1` compare against 65535, so the streamer's end-of-set
+        // test at 0x8007E1E4 never set EQ and the loop ran past the terminator.
         const bf = (w >>> 23) & 7, ra = (w >>> 16) & 31;
-        this.cmpField(bf, this.r(ra), w & 0xffff, op === 11);
+        const imm = op === 11 ? (sext(w & 0xffff, 16) >>> 0) : (w & 0xffff);
+        this.cmpField(bf, this.r(ra), imm, op === 11);
         return;
       }
       // The five D-form logical ops put the *source* in bits 25-21 and the *destination* in bits

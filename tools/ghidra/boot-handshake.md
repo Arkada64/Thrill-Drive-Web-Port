@@ -6122,12 +6122,140 @@ Not settled:
 - Which of the two streamer copies produced frame 611. Both pass the same three words; only
   `0x8007E344` has callers.
 - The per-slot destination offset `r31`: it was zero for every fitted record (the fit used the
-  table's `dst` unchanged), and which slots use a nonzero offset is not measured.
+  table's `dst` unchanged). §69.7 shows the appender arms that always append zero and the pair
+  tables that supply nonzero offsets, but no dumped record exercises one.
 - `0x8000C30C`, called around each emit: no catalogue entry, purpose unknown.
 - How often the streamer runs, and whether the whole list is rebuilt every frame. §63/§66's write
 traps on `0x78000000` counted nothing, so the frame-to-frame order of these writes is inferred
   from the code, not observed.
 - The meaning of the record's three parameters, and of the prefix constants `0x0002`, `0xFE45`
   (`0x10000-0x1BB`) and `0x3467B`.
-- §68's walk pointers reach record 63, beyond this set's fifty entries, so a list carries more
-  than one set; the other sets' tables were not fitted.
+- §68's walk pointers reach record 63, beyond this set's fifty entries. The second set is fitted
+  in §69.7: set 7 (`0x80207D18`, twenty-nine entries) follows set 26, and the order between them
+  comes from a halfword sequence at `[r29+0x14]`.
+
+### 69.7 The other set, and the sequence that chains sets
+
+§69.5 fitted set 26 only, because that set's fifty records fill `0x400020`-`0x400593`. Records
+50 and beyond come from a second set, and a dump-by-dump match names it: set **7**
+(`0x80207D18`, twenty-nine entries, terminator at entry 29, spanning `0x80207D18`-`0x80207E73`).
+Set 8 holds the same pointer, so the identity of a set is its index in `[[r2+0x990]]`, not the
+table address.
+
+| entry | src | dst | param | record |
+|---|---|---|---|---|
+| 0 | `00000000` | `001F6000` | `00002300` | 50 |
+| 1 | `00000100` | `001F6000` | `00002380` | 51 |
+| 2 | `00000200` | `001F6400` | `00002300` | 52 |
+| 3 | `00000300` | `001F6400` | `00002380` | 53 |
+| ... | | | | |
+| 28 | `00001B20` | `001F9480` | `00002380` | 78 |
+| 29 | `FFFFFFFF` | `FFFFFFFF` | `FFFFFFFF` | terminator |
+
+The records are only half the list: 50 + 29 = 79 records, i.e. `0x400020` + 79 * `0x1C` =
+`0x4008C4`, so the frame-611 list occupies `0x400000`-`0x4008C3`. §68's pointer sample at that
+frame (`I4 = 0x400383`) is 63 records in, which is why it runs past fifty and stops well short of
+seventy-nine.
+
+**The dump's coverage of the list.** `probe229` writes an 0x80-word head window and an
+`I4 ± 0x40` window per dumped frame, and each DSP word is two host bytes, so the six frames cover
+`0x400000`-`0x400325`, `0x4003E6`-`0x4005E1` and `0x400686`-`0x400785`: 52 of the 79 records fall
+entirely inside those ranges. Records 27-34 and 52-58 cross the two gaps and 67-78 run off the end
+of the last window, so 27 record positions are not complete in these files at all.
+
+**How the sets are chained.** Copy 1 of the streamer, `0x8007E134`, does not stop at the first
+set's terminator. After the last entry it advances a halfword sequence held at `[r29+0x14]`, where
+`r29 = [[r2+0x96C]] = 0x803E5E2C`:
+
+```
+0x8007E1EC  lha  r3, 0xb8(r29)      ; index into the sequence
+0x8007E1F0  addic r5, r3, 1
+0x8007E1F4  extsh r4, r5
+0x8007E1F8  addc r3, r4, r4         ; 2*index: halfwords
+0x8007E1FC  lhax r3, r28, r3        ; sequence[index+1], r28 = r29+0x14
+0x8007E200  sth  r5, 0xb8(r29)      ; index = index+1
+0x8007E204  cmpwi r3, -1            ; 0xFFFF ends the sequence
+0x8007E214  lwzx r3, r26, r3*4      ; [[r2+0x990]][index] -> set table
+0x8007E218  lwzx r31, r27, r4       ; [r29+0x4C + 4*index] -> per-slot offset
+0x8007E21C  stw  r3, 0xf4(r29)      ; entry pointer := that set's first entry
+0x8007E220  stw  r31, 0xf8(r29)
+0x8007E228  b    0x8007E190         ; walk the new set's entries
+```
+
+`0x8007E244` is the end of the sequence: it zeroes `[r29+0xB8]` and writes `0xFFFF` to
+`[r29+0x14]`, poisoning the sequence so a later call finds nothing. The halfword terminator is
+why the compare is against `-1`: `lhax` sign-extends `0xFFFF`.
+
+Copy 2, `0x8007E344`, has no such loop: it walks `[r30+0xF4]` once to its terminator and returns
+1, using the fixed `[r30+0xF8]` offset. Only the copy with the single caller (`0x8007EAE4`)
+chains sets.
+
+**Who fills the sequence.** `0x8007E4E0` appends one set per call, dispatched on the halfword
+`[record+2]` masked to 0-13 through the word table `0x800AC8A0` (offsets from base
+`0x8007DA6C`), with the record in `r3`:
+
+| type | arm | set index | offset |
+|---|---|---|---|
+| 0 | `0x8007E520` | `lha r5,[record+4]` | 0 |
+| 1 | `0x8007E528` | `extsb` of `[state+0xB5]` (`state = [r2+44]`), used only when `[record+4] == 8`, `[channel+0x51] == 4` and that byte is 0; otherwise `3` | 0 |
+| 6 | `0x8007E56C` | pair `[lha record+4]` of `0x80204420` | second word of that pair |
+| 7 | `0x8007E58C` | pair `[lha record+4]` of `0x802043E0` | second word of that pair |
+| 10-12 | `0x8007E5AC`, `0x8007E5C8`, `0x8007E5E4` | return value of `0x8007DE80`, `0x8007DDEC`, `0x8007DD58` | `[r1+68]` |
+| 13 | `0x8007E600` | `0x26` | `lis r3,1` = `0x10000`, or `0x80000` |
+
+and it commits at `0x8007E650` `sth r5,[r4+20]` (sequence), `0x8007E660` `stw r0,[r4+76]`
+(per-slot offset), `0x8007E66C` `sth r0,[r3+184]` (index++). Both stack slots it uses for the
+offset are zeroed in the prologue (`0x8007E508`/`0x8007E50C`), so the type-0 and type-1 arms always
+append offset 0. The pair tables are what put a nonzero offset on a slot:
+
+```
+0x802043E0: [00000025 00010000] [00000026 00010000] ... [0000002C 00010000]
+            [0000001B 00020000] [0000001C 0003B000] [0000001D 00056000] ...
+0x80204420: [0000001B 00020000] [0000001C 0003B000] ... [00000022 000EC000]
+            [00000025 00010000] ...
+```
+
+The caller's `0x8007DBB8` arm rolls a set back: it writes `0xFFFF` at the sequence position of the
+*current* index without incrementing, then calls `0x8007E2CC` and sets the state halfwords
+`[r29+0] = 3`, `[r29+2] = 1`.
+
+**The run.** With the sequence `26, 7, 0xFFFF`, offsets 0, `[r29+0xF4] = 0x80208D20`, the cursor at
+`0x78000000`, and the descriptor's hardware byte matched so the mailbox helper returns 0:
+
+```js
+const CH = 0x803E5E2C;
+bus.write32(0x80247AA4 + 0x96C, CH);
+bus.write32(CH + 0x14, 0x001A0007);        // halfwords 26, 7
+bus.write32(CH + 0x18, 0xFFFFFFFF);        // then 0xFFFF, 0xFFFF: end of sequence
+bus.write32(CH + 0x4C, 0);                 // slot offsets 0 and 0
+bus.write32(CH + 0xF4, 0x80208D20);        // set 26's first entry
+bus.write8(0x8025030C + 0x24, bus.read8(0x780C0003));  // 0x800065B0's ready test
+cpu.pc = 0x8007E134; cpu.lr = 0xDEADBEEF;
+```
+
+Result: 19 472 instructions, 79 records emitted, the cursor ending exactly at `0x780008A4`
+(79 * `0x1C`), `[r29+0xB8]` back to 0 and `[r29+0x14]` left as `0xFFFF`. Every one of the 52
+records the dumps cover is byte-identical - 50 from set 26's entries 0-49, then 50 through 66 from
+set 7's entries 0-16 - and the run's records at the two coverage gaps are the only part of the
+79 that no dump can confirm.
+
+**A model bug this run exposed.** `cmpi`'s immediate is sign-extended, but the engine passed the
+raw 16 bits into a signed compare, so `cmpwi cr1,r3,-1` at `0x8007E1E4` compared against 65535 and
+never set EQ. The streamer then walked 1181 entries straight past set 26's terminator into the
+tables that follow it, emitting records no window explains, until the free-space test at
+`0x8007E22C` broke the loop. `engine/ppc403.js` now sign-extends `cmpi`'s operand (`cmpli`'s stays
+zero-extended); with that fix the run stops on the terminator and consumes set 7 exactly as above,
+and `verify-frame.mjs`, `verify-console.mjs` and `compare-frame.mjs` all still exit 0.
+
+Two controls, same harness: the sequence `26, 0xFFFF` emits 50 records and stops, so set 26 alone
+cannot explain the dump; the sequence `7, 26, 0xFFFF` also emits 79 records, but its record 50 is
+the bytes the dump has at record 21 (`000B 576A`, `0260 8000`), not the dump's record 50. The
+measured `0x400598` record is only produced with 26 first and 7 second.
+
+What this settles: for frame 611 the list is set 26 (records 0-49) followed by set 7 (records
+50-78), the order is carried by the halfword sequence at `[r29+0x14]`, the consumer of that
+sequence is `0x8007E1EC`, the appender is `0x8007E4E0`, and the per-slot offset is zero for both
+sets. What it does not: the records handed to `0x8007E4E0` were not dumped, so that the two
+appends used the type-0 arm (the only one that yields index 26/7 with offset 0) is inferred from
+the arm's code, not observed; and the two coverage gaps still leave 15 records inside the list
+unchecked.
