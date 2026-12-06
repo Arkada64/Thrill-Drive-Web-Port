@@ -6443,13 +6443,14 @@ Consumption is now triggered where the guest finishes a frame's list (the cursor
 terminator in `0x80009050`, `0x80009078`/`0x8000907C`) and gated on the frame loop having started;
 the bank flip is *not* a per-frame event, which the earlier wiring assumed.
 
-Measured on the boot run at 219 frames (`M0_AFTER=120000000`, the pre-USTAT1 run that still reached
-`0x800022B4`; the current build halts first, below): `[0x80250000] = 1`, so `0x8000202C`
-takes its counter path and reaches `0x80002084`, but the branch at `0x8000208C` takes
-`0x80008F78` every frame - never `0x80009050` - and the channel block at `0x803E5E2C` is untouched:
-`[CH+0xC] = 0`, `[CH+0xC4] = 0`, `[CH+8] = 0`, `[CH+0x14..] = 0`, `[CH+0xF4] = 0`. So no display
-script is installed and no list is built; the frame-611 list belongs to a later game state than
-this run reaches.
+Measured on the current boot (`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init`, 219
+frames): `[0x80250000] = 1`, so `0x8000202C` takes its counter path and reaches `0x80002084`, and the
+branch at `0x8000208C` now falls through to `0x80009050` - the fourth hit of that address is called
+from the frame handler itself (`M0_STOP=0x80009050 M0_STOP_N=4`, `lr = 0x80002094`), so the guest
+builds a list every frame. `0x80008F78` is still reached, but only from the 2D init
+(`lr = 0x80050AEC`). The channel block at `0x803E5E2C` is untouched (`[CH+0xC] = 0`, `[CH+0xC4] = 0`,
+`[CH+8] = 0`, `[CH+0x14..] = 0`, `[CH+0xF4] = 0`): no display script is installed, so the list the
+guest builds carries the init's records, not the frame-611 list.
 
 **What that branch tests.** Not a state word of its own: `0x80002084` calls `0x800090A8`, which is a
 bare `b 0x800065B0`, so its return is the mailbox compare - `lbz r3,[0x780C0003]` (the code builds
@@ -6476,15 +6477,14 @@ So the bit-7 rule was the whole difference on that run: `ustat1`'s `0x0C` agains
 bit 7 of the xor, and every frame skipped the list. With §70.4's answer (`0x80` when the tag's bit 7
 is set, bits 0-6 zero) the xor is zero and the branch takes `0x80009050` for that state.
 
-The current build runs the frames but still takes `0x80008F78`, for a different reason: the 2D init's
-own `0x80009050` call (`0x80050B08`) toggles the tag byte through `0x80006500`, so the tag reads
-`0x00` while the model's byte is still `0x80` - measured at the second hit of `0x8000208C`
-(`M0_STOP_N=2`): `r3 = 0x80`, `r31 = 0x80250004`, the word at `0x80250330` = `0x00003013` (tag `0x00`)
-and the lane-3 word at `0x780C0000` = `0x00800080` (byte `0x80`). The gating words are fine
-(`[0x80250000] = 1`, `[0x80250006] = 0`), so `0x80009050` is reached only when the DSP's byte carries
-the tag's bit 7 again. The board's byte is the SHARC's to write, and `probe225` caught it disagreeing
-with the tag (lane 3 `0x80`, tag `0x00`) on frames 609-614, so the model has to post the DSP's own
-bit-7 toggle rather than echo the tag at write time.
+Before §70.5's change the build ran the frames but still took `0x80008F78`: the 2D init's own
+`0x80009050` call (`0x80050B08`) toggles the tag byte through `0x80006500`, so the tag read `0x00`
+while the model's byte was still `0x80` - measured at the second hit of `0x8000208C`
+(`M0_STOP_N=2`): `r3 = 0x80`, the word at `0x80250330` = `0x00003013` (tag `0x00`) and the lane-3 word
+at `0x780C0000` = `0x00800080` (byte `0x80`). The board's byte is the SHARC's to write, and `probe225`
+caught it disagreeing with the tag (lane 3 `0x80`, tag `0x00`) on frames 609-614, so the model has to
+post the DSP's own bit-7 toggle rather than echo the tag at write time; §70.5 records that model and
+the run it produces.
 
 The mailbox is not what stops it either: sampled at the wait, the tag at `[[r2+8]]+0x24` is
 `0x80` and the DSP's byte is `0x80`, so `(byte ^ tag) & 0xC0 = 0` and `0x800065B0` reports
@@ -6706,13 +6706,38 @@ taken and raised, `[0x80250034] = 0xDA` (one per frame), `[0x80250000] = 1`, LAN
 self-test's exchanges at steps 182,257,612-182,280,920, and the last CG exchange `wrote 0xC, answer
 0x80` at step 197,204,912. `M0_STOP=0x800046f8` (the old timeout) never fires.
 
-**Still open: no list and no walk.** The display script is still empty (`base 0`, id 0, record 0),
-the run makes 0 walks, and at the frame path `0x8000208C` now returns `r3 = 0x80`: the byte at
-`0x780C0003` is `0x80` while the tag at `[CH+0x24]` is `0x00`. The tag moved because the 2D init
-calls `0x80009050` itself (`0x80050B08`), and that routine calls `0x80006500`, which does
-`lbz`/`xori 0x80`/`stb` on the tag byte; the model's byte only changes on a host write, so it freezes
-at the last exchange. On the machine the DSP toggles its own bit 7 at each walk end (`0x200D4`),
-which is what keeps the two in step. That is the next thing to model, not another change to this
-answer.
+**After §70.5 a list is built and a walk runs.** With the byte posted by the ported end handler, the
+frame handler's `0x8000208C` now falls through to `0x80009050` (the fourth hit's `lr` is
+`0x80002094`), and the run reports `6 walk(s), 18 records`: each walk stops at the first record index
+the port has no handler for, `0x5`, in the list `0003 0100 00c0 0100 00c0 fe45 fe45 0005 ...` at bank
+1 (`M0_DSPDUMP=1`). Tile records, pixels and the display script are still zero - the script at
+`0x803E5E2C` is untouched, so what the guest commits is not a frame's list yet.
 
-Checks after the change: `verify-frame`, `verify-console`, `compare-frame` and `dsp-check` all exit 0.
+### 70.5 The byte comes from the SHARC's own end handler
+
+The application era's answer is no longer the channel's tag echoed at write time: it is the byte
+`SharcApp.endHandler()` produces from the dumped program. The handler is `0x200AA`-`0x200D5`: `BIT SET
+USTAT1 0x40` then `DM(0x03400000) = USTAT1` (`0x200AA`/`0x200AB`), `BIT CLEAR USTAT1 0x40`
+(`0x200D0`), and past the `RTI (DB)` delay slot `BIT TOGGLE USTAT1 0x80` with the second store
+(`0x200D4`/`0x200D5`). One call therefore leaves bit 6 clear and flips bit 7, posting `0x00`/`0x80`
+with bits 0-6 zero - the value §70.3's wait accepts.
+
+Three model decisions follow from the guest's own code, each forced by a measured failure:
+
+- **The parity is seeded at the handover.** When the loader's phase-2 close sets `cgAppRunning`, the
+  ported `ustat1` takes the tag's bit 7. Without that the first application write toggles the tag and
+  the byte in opposite directions, `0x8000466C` times out and `0x800050AEC`'s init asserts.
+- **The application era has no loader phases.** A write whose low seven bits are zero is an ordinary
+  command once the app runs, not `0x20086`'s loop entry; without that gate the guest's first
+  post-handover `0x80` re-entered phase 1, and the `0x0D`/`0x0F` writes that followed were answered by
+  the loader's shadow instead of the end handler.
+- **The walk runs at the host's commit** (`0x8000907C`), and its end handler is what posts the byte -
+  including when the walk stops on a record index this port has no handler for, because on the
+  machine that record is walked and the list still ends in the same handler. `dspFrame()` posts
+  nothing: a post at the frame interrupt as well would toggle the byte twice per frame while the
+  tag (`0x80006500`, once per commit) moves once, which is the mismatch §69.5 measured.
+
+Measured after the change: the boot reaches `0x800022B4` in 335,311,086 steps with 219 interrupts,
+`[0x80250034] = 0xDA`; the frame handler commits from `0x80002094`; 6 walks consume 18 records before
+index `0x5`; `0x80008F78` is reached only from the 2D init. Checks: `verify-frame`,
+`verify-console`, `compare-frame` and `dsp-check` all exit 0.

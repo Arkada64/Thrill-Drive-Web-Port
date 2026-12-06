@@ -140,18 +140,25 @@ than useless for the *second* wait at `0x800A71D8`, which wants that bit **high*
 measured `0xFF` the init runs on: `0x80002214`, the measured return address, at step 173.6 M, then the
 2D init `0x8000225C` -> `0x80050A28`.
 
-**Where it stops now: inside the CG init's handshake.** The path up to the 2D init is unchanged and
-now runs one step further: `0x8000590C`'s gate passes it on. That gate is `lbz r5,0xB(r5)` on
-`*(r2+4)` then `andi. r5,r5,0xC0` (`bne 0x80005990` at `0x8000597C`): when the byte is clear the
-routine returns 1 at `0x80005984` without running the CG init at all, which is what failed the assert
-before this work. `probe194` measures the byte at **`0xC0`** on the machine (`p4 = 0x80250004`), so the
-CG init does run, and the engine now holds `0xC0` there too and enters `0x80005990`.
+**Where it stops now: the frame handler commits, and the walk stops on an unmodelled record.** The
+path up to the 2D init is unchanged and now runs through the whole CG init: `0x8000590C`'s gate is
+`lbz r5,0xB(r5)` on `*(r2+4)` then `andi. r5,r5,0xC0` (`bne 0x80005990` at `0x8000597C`), and
+`probe194` measures that byte at **`0xC0`** on the machine (`p4 = 0x80250004`), so the CG init runs.
+`0x800062D0` then clears and uploads `0x8000` halfwords into CG shared RAM (`probe193` reads
+`+0x10 = 0x000306F9`, `+0x18 = 0x78000000` in the block at `0x8025030C` on the machine), the
+`0x80004590` exchange runs with `arg2 = 0x7F`, the self-test returns 0, and the boot reaches the main
+loop at `0x800022B4` - 335,311,086 steps and 219 interrupts.
 
-The `0x800062D0` that follows clears and uploads `0x8000` halfwords into CG shared RAM (`probe193`
-reads `+0x10 = 0x000306F9`, `+0x18 = 0x78000000` in the block at `0x8025030C` on the machine; the
-engine's block was all zero before this work), then hands over to the `0x80004590` exchange with
-`arg2 = 0x7F`; a first attempt returning `>= 0x10000000` at `0x80006434` takes the error epilogue at
-`0x800064DC`, which is where the engine stops.
+**The mailbox byte is now the SHARC's own.** The application-era answer is what the ported end handler
+(`0x200AA`-`0x200D5`, `SharcApp.endHandler`) posts - bit 6 set then cleared, bit 7 toggled at each
+walk end - with its parity seeded to the tag's bit 7 when the loader hands over. That keeps the
+compare at `0x8000208C` zero, so the frame handler falls through to `0x80009050` and commits a list
+every frame (the fourth hit's `lr` is `0x80002094`), and the walk at `0x8000907C` runs it:
+`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init` reports `6 walk(s), 18 records`, each
+walk stopping at the first record index the port has no handler for - `0x5`, in the list
+`0003 0100 00c0 0100 00c0 fe45 fe45 0005 ...` at bank 1. Tile records and pixels stay 0 and the display
+script is still empty (`base 0`): `0x803E5E2C` is untouched, so the lists carry the init's records
+rather than a frame's.
 
 **The exchange, measured over the whole run.**
 `probe195` taps lane 0, lane 3 and the shadow separately across the init; `probe196` keeps the lane taps
@@ -277,9 +284,9 @@ checks are: write `0` to `0x03500000` (`0x80003F34`), read `0x03500000` and requ
 `0x0350000F` (`0x8000403C`), checking every read-back, with error codes 1-5. The mailbox side of that is
 now modelled:
 `0x8000466C` needs `byte & 0x7F == 0` after the matching bit 7, so once the loop has left `0x20086` and
-sent its checksum, `engine/bus.js` answers a command with the channel's tag in bit 7 and bits 0-6 zero
-(§70.4) - `0x80`/`0x00`, the shape `probe197` measured on the board - instead of continuing the
-exchange index. The wait's `& 0x7F == 0` is then met, the self-test passes, and the boot reaches the
+sent its checksum, `engine/bus.js` answers a command with the byte the SHARC's own end handler posts
+(§70.5) - `0x00`/`0x80`, bit 7 toggled once per event, the shape `probe197` measured on the board -
+instead of continuing the exchange index. The wait's `& 0x7F == 0` is then met, the self-test passes, and the boot reaches the
 main loop at `0x800022B4`. The window itself is modelled too, from `probe205`-`probe210`:
 `engine/bus.js` holds a 0x100-word array based at `0x03500000`, seeded with the two words the first two
 checks read and nothing else; a `0x0E` read copies the addressed word into the block (`w & 0xFFFF` to

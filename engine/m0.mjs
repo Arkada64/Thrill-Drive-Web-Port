@@ -228,6 +228,12 @@ try {
       bus.cgFrames = irqRaised; // the frame count the bus gates the DSP handover on
     }
     if (pc === 0x8000907c) bus.consumeFrameList();
+    // The SHARC's own interrupt, once per frame the guest actually takes (0x8000202C is the frame
+    // handler's entry, so a tick that fires while the previous one is still pending adds nothing).
+    // The list it would walk already ended in the end handler when the guest committed it
+    // (consumeFrameList at 0x8000907C), and that post is the byte this frame compares against; a post
+    // here as well would toggle the byte twice per frame against the tag's single toggle.
+    if (pc === 0x8000202c) bus.dspFrame();
     if (stopPc !== null && pc === stopPc && ++stopHits >= stopAfter) {
       // The main loop's mailbox wait (0x800065B0): it compares bits 6-7 of the DSP's byte with
       // the tag byte at [[r2+8]] + 0x24. Printing both names what the wait actually wants.

@@ -194,11 +194,14 @@ export class Bus {
   // The frame's list is complete when the guest's 0x80009050 has appended the 0 terminator and
   // reset the cursor to 0x78000000 (`sth r0,[r6]`/`stw r4,[r3+24]` at 0x80009078/0x8000907C). The
   // walk then sees what the guest just wrote, in the window the PPC itself uses.
+  // Called at the guest's commit instruction (0x8000907C), which only ever runs on a list the guest
+  // itself staged, so there is no frame-count guard here: the 2D init commits its first list before
+  // the frame loop exists, and skipping that walk leaves the DSP's byte a toggle behind the tag.
   consumeFrameList() {
-    if (!(this.cgFrames > 0)) return;
     const half = this.cgSharedBank * 0x10000;
-    const first = (this.shared[half] << 8) | this.shared[half + 1];
-    if (first === 0) return;
+    // A zero first word is not "nothing to do": `0x20098` reads index 0 and dispatches to the end
+    // handler (`0x200AA`), which posts the byte - the same toggle an idle frame's walk makes. Skipping
+    // it here would leave the byte a toggle behind the tag the commit just toggled.
     const view = this.shared.subarray(half, half + 0x10000);
     if (process.env.M0_DSPDUMP && !this.dspDumped) {
       this.dspDumped = true;
@@ -213,8 +216,19 @@ export class Bus {
       this.dspTiles = this.sharc.tileRecords;
       this.dspPixels = this.sharc.pixelsCopied;
       this.dspLastEnd = report.end;
+      this.cgSharcByte = this.sharc.sharcByte & 0xff;
     } catch (err) {
       if (!this.dspWalkError) this.dspWalkError = err.message;
+      // A walk that stopped on an unported index still consumed the records before it; report that
+      // rather than zero.
+      this.dspWalks = this.sharc.walks;
+      this.dspRecords = this.sharc.records;
+      this.dspTiles = this.sharc.tileRecords;
+      this.dspPixels = this.sharc.pixelsCopied;
+      // The mailbox still advances: on the machine the record it could not walk is one the DSP has a
+      // handler for, and the list ends in the same end handler. Without the post the byte would fall
+      // a toggle behind the tag and every later frame's compare would fail.
+      this.cgSharcByte = this.sharc.endHandler() & 0xff;
     }
   }
 
@@ -242,6 +256,10 @@ export class Bus {
       this.dspLastEnd = report.end;
     } catch (err) {
       if (!this.dspWalkError) this.dspWalkError = err.message;
+      this.dspWalks = this.sharc.walks;
+      this.dspRecords = this.sharc.records;
+      this.dspTiles = this.sharc.tileRecords;
+      this.dspPixels = this.sharc.pixelsCopied;
     }
   }
 
@@ -258,13 +276,21 @@ export class Bus {
     return this.ram[desc - RAM_BASE + 0x24];
   }
 
-  // No method drives the SHARC-side byte from the board's side, deliberately. MAME's konppc.cpp writes
-  // m_dsp_comm_sharc from exactly one place - dsp_comm_sharc_w, the SHARC's own store to its port 0 at
-  // 0x3400000 - so there is no PPC-side event to key it on: the byte's schedule belongs to the SHARC program
-  // the guest uploads, which this engine does not run. (The probes agree where they can: probe225 sees it
-  // move on 27 of 62 frames while the handler's message pointer moves on 5, and probe226 finds no relation
-  // to the DSP's data-space status word.) A flip invented here once let the guest's poll pass; with the
-  // source read, the poll's wait is reported as blocked instead - see the README's *Running the main loop*.
+  // The SHARC's own interrupt. In this model the walk runs when the host commits the list
+  // (`consumeFrameList`, at 0x8000907C), so the list the application would have walked at its frame
+  // interrupt has already ended in the end handler and posted the byte. A post here as well would
+  // toggle the byte twice for one frame while the guest's tag (toggled once, at 0x80006500) moves
+  // once, and the next 0x8000208C would compare 0x80 with 0x00. Measured parity (probe197/198: the
+  // byte alternating 0x80/0x00 per frame) is reproduced by the per-commit walk, one toggle each.
+  dspFrame() {
+    return this.cgSharcByte;
+  }
+
+  // The SHARC-side byte is the ported application's own (`SharcApp.endHandler`, `0x200AA`-`0x200D5`):
+  // konppc writes `m_dsp_comm_sharc` only from `dsp_comm_sharc_w`, the SHARC's store to its port 0 at
+  // `0x3400000`, so nothing on the PPC side sets it. The byte changes when the host's write wakes the
+  // SHARC (the end handler on an empty list) and when its per-frame interrupt ends a walk - one toggle
+  // per event, which is the alternation probe197/198 measured at frame boundaries.
 
   read8(a) {
     a >>>= 0;
@@ -541,7 +567,9 @@ export class Bus {
       if (off === 3) {
         const arg = v & 0x7f;
         let data;
-        if (this.cgPhase === 1) {
+        // Once the application runs, the loader's phases never come back: a write whose low bits are
+        // zero is an ordinary command then, not the 0x20086 loop's entry.
+        if (!this.cgAppRunning && this.cgPhase === 1) {
           if (arg !== 0 && arg === this.cgExpect) {
             // the next iteration of the loop entered at 0x20086: its index is the guest's own countdown
             // (stored at 0x2008D before the increment at 0x20094), and the byte carries the shadow, so
@@ -561,12 +589,16 @@ export class Bus {
             this.cgShadow ^= 0x80;
             data = this.cgShadow;
           }
-        } else if (this.cgPhase === 2) {
+        } else if (!this.cgAppRunning && this.cgPhase === 2) {
           this.cgShadow = v & 0x80;
           data = ((this.cgBlockSum() >>> 7) & 0x7f) | ((~this.cgShadow) & 0x80);
           this.cgPhase = 0;
           this.cgAppRunning = true;
-        } else if (arg === 0) {
+          // The byte is the SHARC's and its parity must agree with the tag the loader left, or the
+          // first application write's toggle lands the two out of step and its wait (0x8000466C
+          // compares bit 7, then requires bits 0-6 clear) times out.
+          this.sharc.ustat1 = this.cgTagByte() & 0x80;
+        } else if (!this.cgAppRunning && arg === 0) {
           // 0x80006310 stores the byte it read at 0x800062F4, bit 7 only, back into the mailbox: the
           // loop's entry, whose first stored byte is index 0
           this.cgShadow = v & 0x80;
@@ -583,15 +615,15 @@ export class Bus {
           // (probe197/198), and `0x80` on frames 609-614 (probe225). The low bits are not USTAT1's
           // `0x0C`: that byte is what the SHARC *reads* at `0x3400000` (probe214), which konppc serves
           // from `m_dsp_comm_ppc` - the host's own byte - not from USTAT1 (`dsp_comm_sharc_r`).
-          // Bit 7 is the channel's tag byte, not the guest's written byte: the wait that consumes this
-          // answer (`0x8000466C`) accepts it only when its bit 7 equals `[CH+0x24]` and its bits 0-6 are
-          // zero (§70.3), and `0x80006248`'s `xori 0x80` is what moves that tag. The mailbox write itself
-          // carries no tag (the 0x0D/0x0E/0x0F commands), so taking bit 7 from it would compare the tag
-          // with a constant zero.
+          // Bit 7 is the DSP's own, not the host's: the host's write wakes the SHARC, whose walk ends in
+          // the handler at `0x200AA`-`0x200D5`, posting USTAT1 twice (`0x200AB` with bit 6 set, then
+          // `0x200D5` after `0x200D4`'s bit-7 toggle). Each exchange therefore toggles the byte - which
+          // is why every sender toggles the channel's tag at the same point (`0x800059EC` for `0x0D`,
+          // `0x80006248` for `0x0F`) and then waits in `0x8000466C` for the two to agree.
           // The two parameter commands still carry a word through the block (see cgParamRead): 0x0F stores
           // it in the window, 0x0E puts the window's word where 0x800061EC packs its answer from.
           if (this.cgAppRunning) {
-            data = this.cgTagByte() & 0x80;
+            data = this.sharc.endHandler();
           } else {
             // Before the application runs the loader answers, and its replies are the shadow the guest
             // carries in its own byte (see the comment above cgPhase).

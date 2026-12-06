@@ -93,9 +93,11 @@ export class SharcApp {
      *  (`0x200AA`/`0x200D0`) and the bit-7 toggles (`0x20093` in the loader, `0x200D4` at the end of
      *  the application's handler), so it rests at zero. The `0x0C` an earlier revision seeded here
      *  came from probe214's read of `0x03400000`, which konppc serves from `m_dsp_comm_ppc` - the
-     *  host's byte - and not from USTAT1 (`dsp_comm_sharc_r`); lane 3 measures `0x00`/`0x80`. */
+     *  host's byte - and not from USTAT1 (`dsp_comm_sharc_r`); lane 3 measures `0x00`/`0x80`.
+     *  Bit 7 is the handshake parity, toggled once per exchange (`0x200D4`) and once per walk end, so
+     *  USTAT1 rests at `0x80` - the byte probe197 measured - with its low bits zero. */
     this.hostByte = 0;
-    this.ustat1 = 0x00;
+    this.ustat1 = 0x80;
     this.sharcByte = 0x80; // probe197: 0x80 at rest
     /** Counters, so a run can report what was consumed rather than what was hoped for. */
     this.records = 0;
@@ -276,6 +278,19 @@ export class SharcApp {
     }
   }
 
+  /** `0x200AA`-`0x200D5`, the walk's end handler, as the mailbox sees it: `BIT SET USTAT1 0x40` and the
+   *  `DM(0x03400000) = USTAT1` store at `0x200AB`, `BIT CLEAR USTAT1 0x40` at `0x200D0`, then the
+   *  `0x200D4` `BIT TOGGLE USTAT1 0x80` and the `0x200D5` store. The host therefore sees two posts per
+   *  run - `0xC0`/`0x40` with bit 6 set, then `0x80`/`0x00` - and the byte the host reads after it is
+   *  `0x80`/`0x00`, the alternation probe197/198 measured. */
+  endHandler() {
+    this.ustat1 |= 0x40;    // 0x200AA
+    this.postStatus(false); // 0x200AB: DM(0x03400000) = USTAT1, bit 6 set
+    this.ustat1 &= ~0x40;   // 0x200D0
+    this.postStatus(true);  // 0x200D4/0x200D5: toggle bit 7, store
+    return this.sharcByte;
+  }
+
   /** 0x200AA-0x200D5: the idle handler. `DM(0x407FF2) = 0xEEE0`, the sync helper, eight words
    *  from `0x2480053` into `0x400012` and the status word into `0x400010`, then `RTI (DB)`. */
   finish(i4) {
@@ -284,8 +299,7 @@ export class SharcApp {
     for (let i = 0; i < 8; i += 1) {
       this.dm.set(0x400012 + i, this.vram.get(VRAM_BASE + 0x53 + i) || 0);
     }
-    this.ustat1 |= 0x40; // `BIT SET USTAT1 0x40` at 0x200AA
-    this.postStatus(true); // `BIT TOGGLE USTAT1 0x80`, `DM(0x03400000) = USTAT1` at 0x200D4-0x200D5
+    this.endHandler();
     this.lastEnd = i4;
     return {
       records: this.records,
