@@ -38,8 +38,9 @@ machine's, not constructed. `node engine/m0.mjs --ready` releases the poll at `0
 
 **Working.** The full boot chain to the main loop at `0x800022B4`, and the loop itself with the board's
 per-frame interrupt (`M0_AFTER=<n>`, see *Running the main loop* below). Not yet: anything the game does
-through that loop - its work queue is empty on both sides, so the run services the frame interrupt and
-idles there, as the machine does through frame 700.
+through that loop - the guest's first CG send after entering it never completes, because the mailbox byte
+that send waits on is not modelled (same section), so the frame interrupt runs and everything past that
+wait does not.
 
 `probe163` now measures the init's entry state from MAME (a fetch tap on `0x80002184`):
 `cr=48000F21 lr=80000820 r1=803FFFC0 r2=80247AA4 r6=80000004 r7=00000040`, every other GPR zero.
@@ -334,15 +335,24 @@ guest enters the loop - the frame where MAME's first interrupt lands, 591 - and 
 the acknowledge store the handler makes at `0x7D010007`. 365 frames of the loop take `[0x80250034]` from
 `0xFFFFFFFF` to `0x16C`, one increment per interrupt, the rate MAME shows.
 
-The mailbox byte `0x780C0003` is the one part that stays inferred. With the loop running it holds a stale
-`0x80` while the guest's own tag (`[channel+0x24]`) is `0x00`, and the poll at `0x800065B0` leaves only
-when their bits 6-7 agree, so it never left; `engine/bus.js` now flips that bit once per frame as the
-board's side of it. That the byte alternates with the guest parked in the loop is measured (`probe222`
-samples `80`, `00`, `00`, `80` across frames); that the *guest* is not the one storing it is **not**, since
-every tap over that region counts zero even through the boot's upload, when it is read thousands of times
-(`probe223`) - both mailbox taps are blind on this driver, so the flip is a choice of rate, not a
-measurement. The cost shows in the profile: about a third of each frame is still spent inside that poll,
-and the machine's own cost there cannot be measured on this driver.
+The mailbox byte `0x780C0003` is where the model stops, and the engine now reports that instead of papering
+over it. `probe225` samples the byte against the handler's own traffic over 62 frames: it moves on 27 of
+them while the message pointer at `[channel+0x18]` moves on 5, and 23 of those 27 had no post at all - so it
+is not the answer to the message the handler posts. `probe226` samples it against the DSP status word's bit
+10, the other board-side state the engine models: they agree on 8 of 83 frames. Nothing observable predicts
+the byte, and no tap can catch it either - `probe223` counts zero reads of it for the entire run, including
+the boot's upload where it is read continuously, and `probe224`'s RAM tap counts 7 writes over 365 counter
+increments. An earlier revision flipped it once per frame so the poll could pass; that rate was invented,
+and it is gone.
+
+What that blocks is precise. The guest reaches the loop and takes the frame interrupt normally - 73 of them
+over 40M steps, with `[0x80250034]` stepping once per interrupt, the rate MAME shows - but the first CG send
+after the loop starts waits at `0x8007E964` (`bl 0x800090A8` until the mailbox agrees with the tag at
+`[channel+0x24]` in bits 6-7), and with the byte left at the boot's `0x80` against a tag of `0x00` it never
+agrees. The run therefore parks in that wait: the main loop's own pass count stops at 158,253, the profile
+is 1.13M passes of the predicate at `0x800065B0` over 40M steps, and the guest never sends another message.
+Everything past that send - whatever the game asks of the CG board in response - is unreachable until the
+byte's real behaviour is measured.
 
 What that window holds is measured (`probe205`-`probe210`). The addresses the test passes are the SHARC's
 own data space: `:dsp1.spaces["data"]` reads `0x03500000` = `0x0001121A` (words `0x121A`, `0x0001`) and

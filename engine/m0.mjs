@@ -218,9 +218,11 @@ try {
       }
     }
     if (pc === 0x800022b4 && !irqArmed) { irqArmed = true; nextIrq = cpu.tb + FRAME_TICKS; }
+    // Only the interrupt is modelled: the listener's mailbox byte is not driven from this side, because no
+    // observable predicts it (see bus.js and the README). The handler therefore stops at 0x8007E964 after
+    // the first frame, and with EE left clear no further interrupt is taken - the run reports that below.
     if (irqArmed && cpu.tb >= nextIrq) {
       cpu.raiseExternal(CG_IRQ);
-      bus.cgBoardToggle(); // the DSP's side of the mailbox byte (see bus.js, probe222)
       nextIrq += FRAME_TICKS;
       irqRaised += 1;
     }

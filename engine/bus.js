@@ -152,16 +152,13 @@ export class Bus {
     return s;
   }
 
-  /**
-   * The board's own side of the mailbox byte. probe222 tapped every write to 0x780C0003 with the guest
-   * running its main loop: there are none, yet the byte alternates 0x80/0x00 between frames - the SHARC
-   * writes it, and that is what the main loop's poll (0x800065B0) waits for, since the tag it compares
-   * against at [channel+0x24] only moves when the guest sends. The toggle itself is measured; the rate is
-   * not, so the runner drives it once per frame alongside the interrupt.
-   */
-  cgBoardToggle() {
-    this.cgLane3 = (this.cgLane3 ^ 0x80) & 0xff;
-  }
+  // No method drives lane 3 from the board's side, deliberately. In the machine that byte moves on its own -
+  // probe225 samples it changing on 27 of 62 frames while the handler's message pointer moved on 5, 23 of
+  // them with no post at all - but nothing observable here predicts when: it does not follow the message the
+  // handler posts (probe225) and it does not follow the DSP status word's bit 10 (probe226, equal on 8 of 83
+  // frames), and every tap over 0x780C0000 is blind, so the store and its rate cannot be measured. A flip
+  // invented for the engine's convenience used to live here; the poll's wait is now reported as blocked
+  // instead (see the README's *Running the main loop*).
 
   read8(a) {
     a >>>= 0;
