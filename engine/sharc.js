@@ -24,6 +24,22 @@
  *                    `0x400010`. Its `BIT SET USTAT1 0x40` is the status byte the host reads.
  *   0x20122          `index 2`: one word, the next index; writes 0 to `0x240004A` in the delay
  *                    slot.
+ *   0x2016C-0x20176  `index 5`: two words - the scale exponent at `I4` (`R0 = DM(I4, M2)`, the
+ *                    post-modify M2 = 2 that consumes them) and, at `I4 + 1`, a word whose low
+ *                    half is the next index. `DM(M1, I4)` at `0x2016C` is the pre-modify form
+ *                    (ADSP-2106x manual, Figure 4.3: no I-register update), so both reads are of
+ *                    the same two words. The handler scales F1/F2/F3 by the exponent and its
+ *                    negation, shifts the old pair down a slot at `I7 + 0x15`/`0x17`, stores
+ *                    -1.0 (`0xBF800000`) at `I7 + 0x1E` and jumps on the next index.
+ *   0x20162-0x2016B  `index 4`: four words, two 32-bit signed integers built high-half-first
+ *                    (`R13 = 16`, `R1 = R1 OR LSHIFT R0 BY R13`) into F2/F3, then the next
+ *                    index; the values the previous record latched in R2/R3 go to
+ *                    `I7 + 0x18`/`0x19` in the delay slots.
+ *   0x20177-0x20181  `index 6`: three 16-bit values, sign-extended and scaled by `-15`
+ *                    (`R14 = 0xFFFFFFF1`, `FLOAT Rn BY R14`) into F0/F1/F2, then the next
+ *                    index; the raw words go to `I7 - 0x20`/`-0x1F`/`-0x1E`.
+ *   0x20182-0x20189  `index 7`: two 16-bit values into F0/F1, the next index, and the raw
+ *                    words to `I7 - 0x0D`/`-0x0C`.
  *   0x2012A-0x20161  `index 3`: six words and the next index; `M6 = w0`, `M7 = w1`, `I1 = w2`,
  *                    `I2 = w3` and the -443 pair (`0xFE45`, sign-extended) goes to the
  *                    projection state at `0x28220`; `0x2400046` and `0x2400047` are built from
@@ -42,9 +58,13 @@
  *                    `R1 = DM(0x00, I0)`, `R1 = R1 AND R14`, `R1 = BTGL R1 BY 7`,
  *                    `DM(I0, M0) = R1` inside `LCNTR = 0x80, DO (0x20095) UNTIL LCE`.
  *
- * Not ported, and it throws rather than guessing: the other dispatch entries (`0x62` and the
- * rest of the table probe228 lists), the floating-point transform records, the DMA channel 6
- * transfer and the CG-ROM side of a tile upload. A record whose index is not below therefore
+ * Records 4-7 set the F1/F2/F3 register file, and this port keeps no float file: what is
+ * transcribed is the packet length, the next index and every data-memory store the handler
+ * makes. The scaling arithmetic is named where it matters but not modelled.
+ *
+ * Not ported, and it throws rather than guessing: the other dispatch entries (`0x62`, `0x08`,
+ * `0x09` and the rest of the table probe231 dumped), the DMA channel 6 transfer and the CG-ROM
+ * side of a tile upload. A record whose index is not below therefore
  * stops the walk with its address, instead of producing a plausible-looking frame.
  */
 
@@ -53,18 +73,30 @@
 export const DSP_SHARED_BASE = 0x400000;
 
 /** The application's dispatch table in data memory: `I14 = DM(0x00028283, I0)` at `0x200A6`,
- *  `0x2011A`, `0x20124`, `0x2068`, `0x2081F` and the rest. Entries are 32-bit handler addresses
- *  at four-byte stride; probe228 read `0x282C5` (= index 0x42) as `0x000207F6` followed by
- *  `0x00004311`, and the six entries below are the handler for every index it caught in 141
- *  traced dispatches. */
+ *  `0x2011A`, `0x20124`, `0x2068`, `0x2081F` and the rest. One 48-bit entry per index, the
+ *  handler's address in its top 32 bits (probe231: `I0` indexes data-memory *words*, so entry
+ *  `i` is at `0x28283 + i`; `#0x00` = `0x000200AA`, `#0x42` = `0x000207F6`, matching probe228's
+ *  read of `0x282C5`, and `#0x05` = `0x0002016C`). The entries below are transcribed from the
+ *  table probe231 dumped and from probe228's 141 traced dispatches. */
 const HANDLERS = new Map([
   [0x00, 0x200aa],
   [0x01, 0x2010f],
   [0x02, 0x20122],
   [0x03, 0x2012a],
+  [0x04, 0x20162],
+  [0x05, 0x2016c],
+  [0x06, 0x20177],
+  [0x07, 0x20182],
   [0x42, 0x207f6],
   [0x62, 0x20cbf],
 ]);
+
+/** `I7 = 0x28220` (`0x20040`'s startup writes `I7` with `0x28220`), the base every one of these
+ *  handlers addresses as `DM(offset, I7)`. */
+const I7 = 0x28220;
+
+/** `R1 = FEXT R1 BY 0:16 (SE)`: the 16-bit half of a packet word, sign-extended. */
+const sext16 = (v) => ((v & 0x8000) ? (v | 0xffff0000) >>> 0 : v >>> 0);
 
 /** CG ROM behind the DSP's `0x03600000` window: the source of every tile upload (`I2 =
  *  0x03600000 + value`, `0x20807`). The ROM is not in this repository, so reads return 0 and the
@@ -106,6 +138,10 @@ export class SharcApp {
     this.regWrites = 0;
     this.walks = 0;
     this.lastEnd = DSP_SHARED_BASE;
+    /** R2/R3, which only records 5 and 4 pass between them: 5 latches the pair, 4 stores it at
+     *  `I7 + 0x18`/`0x19` in its delay slots. Zero is "not known", not a measured value. */
+    this.latchR2 = 0;
+    this.latchR3 = 0;
     this.trace = [];
   }
 
@@ -198,14 +234,69 @@ export class SharcApp {
         const w4 = read();
         const w5 = read();
         index = read();
-        const sext = (v) => (v & 0x8000 ? v | 0xffff0000 : v) >>> 0;
         // 0x20158-0x20161: M6 = w0, M7 = w1, I1 = w2, I2 = w3; the `0xFE45` pair is -443.
-        this.dm.set(0x28220, sext(w4));
-        this.dm.set(0x28221, sext(w5));
+        this.dm.set(0x28220, sext16(w4));
+        this.dm.set(0x28221, sext16(w5));
         // The two words are `(M6 + I1, M6 - I1)` and `(M7 + I2, M7 - I2)`. Their packing was not
         // traced (boot-handshake.md §68.3), so the pair is kept as the pair.
         this.setReg(VOODOO_REG_BASE + 0x46, ((w0 + w2) << 16 | (w0 - w2)) >>> 0);
         this.setReg(VOODOO_REG_BASE + 0x47, ((w1 + w3) << 16 | (w1 - w3)) >>> 0);
+        continue;
+      }
+      if (handler === 0x2016c) {
+        // 0x2016C-0x20176: two words. `R1 = DM(M1, I4)` is pre-modify - it reads `I4 + 1` and
+        // leaves I4 alone (ADSP-2106x User's Manual Figure 4.3: pre-modify does not update the
+        // I register) - so the word at `I4 + 1` is the next index and the word at `I4` is the
+        // exponent `R0 = DM(I4, M2)` reads, M2 = 2 consuming both.
+        read(); // exponent: `F1/F2/F3 = SCALB ... BY R0` / `BY R7` (-R0), not modelled
+        const nextWord = read();
+        // 0x20171-0x20176: the pair the previous record left in 0x14/0x16 moves down a slot,
+        // and -1.0 lands at I7 + 0x1E (`R1 = 0xBF800000` at 0x2016F, stored at 0x20173).
+        this.latchR2 = this.dm.get(I7 + 0x14) || 0;
+        this.latchR3 = this.dm.get(I7 + 0x16) || 0;
+        this.dm.set(I7 + 0x15, this.latchR2);
+        this.dm.set(I7 + 0x17, this.latchR3);
+        this.dm.set(I7 + 0x1e, 0xbf800000);
+        index = sext16(nextWord);
+        continue;
+      }
+      if (handler === 0x20162) {
+        // 0x20162-0x2016B: four words, two 32-bit values built high-half-first
+        // (`R13 = 16`, `R1 = R1 OR LSHIFT R0 BY R13`), then the next index.
+        const w0 = read();
+        const w1 = read();
+        const w2 = read();
+        const w3 = read();
+        index = read();
+        const v0 = ((w0 << 16) | w1) >>> 0;
+        const v1 = ((w2 << 16) | w3) >>> 0;
+        // 0x2016A-0x2016B: the delay slots store the pair the previous record latched in R2/R3.
+        this.dm.set(I7 + 0x18, this.latchR2);
+        this.dm.set(I7 + 0x19, this.latchR3);
+        // `F2 = FLOAT` / `F3 = FLOAT` hold the transform's next pair; there is no float file in
+        // this port, so the pair is only recorded.
+        this.trace[this.trace.length - 1].record = { f2: v0, f3: v1 };
+        continue;
+      }
+      if (handler === 0x20177) {
+        // 0x20177-0x20181: three 16-bit values, then the next index; `F0/F1/F2 = FLOAT Rn BY R14`
+        // with `R14 = 0xFFFFFFF1` (-15) is the scaling, and the raw words go below I7.
+        const w0 = read();
+        const w1 = read();
+        const w2 = read();
+        index = read();
+        this.dm.set(I7 - 0x20, sext16(w0));
+        this.dm.set(I7 - 0x1f, sext16(w1));
+        this.dm.set(I7 - 0x1e, sext16(w2));
+        continue;
+      }
+      if (handler === 0x20182) {
+        // 0x20182-0x20189: two 16-bit values and the next index.
+        const w0 = read();
+        const w1 = read();
+        index = read();
+        this.dm.set(I7 - 0x0d, sext16(w0));
+        this.dm.set(I7 - 0x0c, sext16(w1));
         continue;
       }
       if (handler === 0x2010f) {

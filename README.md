@@ -154,11 +154,15 @@ loop at `0x800022B4` - 335,311,086 steps and 219 interrupts.
 walk end - with its parity seeded to the tag's bit 7 when the loader hands over. That keeps the
 compare at `0x8000208C` zero, so the frame handler falls through to `0x80009050` and commits a list
 every frame (the fourth hit's `lr` is `0x80002094`), and the walk at `0x8000907C` runs it:
-`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init` reports `6 walk(s), 18 records`, each
-walk stopping at the first record index the port has no handler for - `0x5`, in the list
-`0003 0100 00c0 0100 00c0 fe45 fe45 0005 ...` at bank 1. Tile records and pixels stay 0 and the display
-script is still empty (`base 0`): `0x803E5E2C` is untouched, so the lists carry the init's records
-rather than a frame's.
+`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init` reports `6 walk(s), 22 records`, each
+walk stopping at the first record index the port has no handler for - now `0x8`, at `0x400015` of the
+bank-1 list `0003 0100 00c0 0100 00c0 fe45 fe45 0005 ...`. Records 4-7 were ported from the dispatch
+table `probe231` dumped and from the handler code itself (`boot-handshake.md` §70.6), so the init's
+chain `3 -> 5 -> 4 -> 6 -> 7` is walked: `-32`/`-32668` for record 4 and the `0000 0000 7fff` triple
+for record 6 line up with the fields the disassembly reads. Tile records and pixels stay 0 and the
+display script is still empty (`base 0`): `0x803E5E2C` is untouched, so the lists carry the init's
+records rather than a frame's - and the frame lists `probe228` traced use only `0`, `1`, `2`, `3`,
+`0x42` and `0x62`, all of which are ported.
 
 **The exchange, measured over the whole run.**
 `probe195` taps lane 0, lane 3 and the shadow separately across the init; `probe196` keeps the lane taps

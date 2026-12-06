@@ -6740,4 +6740,97 @@ Three model decisions follow from the guest's own code, each forced by a measure
 Measured after the change: the boot reaches `0x800022B4` in 335,311,086 steps with 219 interrupts,
 `[0x80250034] = 0xDA`; the frame handler commits from `0x80002094`; 6 walks consume 18 records before
 index `0x5`; `0x80008F78` is reached only from the 2D init. Checks: `verify-frame`,
-`verify-console`, `compare-frame` and `dsp-check` all exit 0.
+`verify-console`, `compare-frame` and `dsp-check` all exit 0. (The stop moved to index `0x8` once §70.6
+ported records 4-7: 22 records per run.)
+
+## 70.6 The dispatch table, and the init list's records 4-7
+
+The stop §70.5 reported (index `0x05` of the 2D init's list) is not a record the engine could guess
+its way past: the handler is only reachable through the dispatch table, and the six entries probe228
+caught in its 141 traced dispatches do not include it. So the table itself was dumped.
+
+### The table, measured (probe231)
+
+`tools/mame0289/probe231.lua` reads `:dsp1`'s data space once per frame at 600, 610 and 620 and writes
+`dumps/p231-f06{00,10,20}.txt` (local only): the raw `u16`/`u32` windows at `0x28283`, then every entry
+`0x000`-`0x110` decoded. The three dumps agree, and they settle the reading:
+
+- **one 48-bit entry per index**, at `0x28283 + i` — `I0` indexes data-memory words, not bytes. Entry
+  `#0x00` is `0x28283` and entry `#0x42` is `0x282C5`, which is where probe228 sampled
+  `0x000200AA42A2` and `0x000207F64311`; a four-byte-stride reading does not reproduce either sample.
+  (The engine's `HANDLERS` comment said "four-byte stride" — corrected in `engine/sharc.js`.)
+- `read_u32` at the entry returns bits 47..16, i.e. the handler address as a plain 32-bit value.
+- **all 273 entries `0x000`-`0x110` are handler addresses**: every one falls in `0x20040`-`0x2FFFF`,
+  none is flagged out of range, which is what §67's `dsp-map.py` walk assumed from the other side.
+
+The entries the guest's own lists reach, as dumped at frame 610:
+
+| # | entry | # | entry | # | entry |
+|---|---|---|---|---|---|
+| `0x00` | `0x000200AA` | `0x08` | `0x0002018A` | `0x38` | `0x0002078E` |
+| `0x01` | `0x0002010F` | `0x09` | `0x000201A2` | `0x39` | `0x00020798` |
+| `0x02` | `0x00020122` | `0x0A` | `0x000201BE` | `0x3A` | `0x000207A2` |
+| `0x03` | `0x0002012A` | `0x37` | `0x00020784` | `0x3B` | `0x000207AC` |
+| `0x04` | `0x00020162` | `0x42` | `0x000207F6` | `0x3F` | `0x000207D8` |
+| `0x05` | `0x0002016C` | `0x62` | `0x00020CBF` | | |
+
+### `DM(Mn, Ix)` is pre-modify, so index 5 is two words
+
+`0x2016C`'s `R1 = DM(M1, I4)` looked like it consumed a word after `I4`, which would have made the
+record three words and put the next index in the wrong half. It does not: on the ADSP-2106x the
+position of the operands is the whole difference — `DM(Ix, Mn)` outputs `Ix` and then updates it,
+`DM(Mn, Ix)` outputs `Ix + Mn` and leaves the register alone (User's Manual Rev 2.1, Figure 4.3,
+"Pre-Modify & Post-Modify Operations"; the 21160 Hardware Reference states it as "if the modifier comes
+before the I register, the instruction is a pre-modify without update"). So at `0x2016C` both reads look
+at the same two words: `I4` (the exponent, read by `0x2016D`'s `R0 = DM(I4, M2)`) and `I4 + 1` (whose
+low half is the next index), with `M2 = 2` consuming both.
+
+### The four records, ported
+
+| index | at | words | what the handler does |
+|---|---|---|---|
+| `0x05` | `0x2016C`-`0x20176` | 2 | `I0` = sign-extended low half of `I4 + 1`; `R0` = exponent at `I4`; `F1/F2/F3 = SCALB ... BY R0` and `BY -R0`; the old pair at `I7 + 0x14`/`0x16` shifts to `0x15`/`0x17`; `-1.0` (`R1 = 0xBF800000` at `0x2016F`) is stored at `I7 + 0x1E` |
+| `0x04` | `0x20162`-`0x2016B` | 4 + next | two 32-bit values built high-half-first (`R13 = 16`, `R1 = R1 OR LSHIFT R0 BY R13`) into `F2`/`F3`; the delay slots store the pair the previous record latched in `R2`/`R3` at `I7 + 0x18`/`0x19` |
+| `0x06` | `0x20177`-`0x20181` | 3 + next | three sign-extended 16-bit values into `F0/F1/F2` scaled by `R14 = 0xFFFFFFF1` (`-15`); the raw words go to `I7 - 0x20`/`-0x1F`/`-0x1E` |
+| `0x07` | `0x20182`-`0x20189` | 2 + next | two sign-extended 16-bit values into `F0`/`F1`; raw words to `I7 - 0x0D`/`-0x0C` |
+
+`I7 = 0x28220` is the base every one of them addresses (`0x20040`'s startup writes it), which is why
+`I7 + 0x1E` is `0x2823E` and `I7 - 0x20` is `0x28200`.
+
+This port keeps no float file, so `F1`/`F2`/`F3` and the `SCALB` scaling are not modelled; the packet
+length, the next index and every data-memory store are. The engine carries `R2`/`R3` between records 5
+and 4 because that is the only place they are used, and says so.
+
+### The init's chain, and where it stops now
+
+The list at bank 1 and the handlers agree word for word. Reading the dumped 16-bit cells as the DSP
+reads them:
+
+| address | word | whom |
+|---|---|---|
+| `0x400000` | `0003` | index 3 |
+| `0x400001`-`0x400006` | `0100 00c0 0100 00c0 fe45 fe45` | its six words |
+| `0x400007` | `0005` | index 3's next index |
+| `0x400008` | `0002` | record 5's exponent |
+| `0x400009` | `0004` | record 5's next index (low half) |
+| `0x40000A`-`0x40000D` | `ffff ffe0 ffff 8064` | record 4's two values, `-32` and `-32668` |
+| `0x40000E` | `0006` | record 4's next index |
+| `0x40000F`-`0x400011` | `0000 0000 7fff` | record 6's three values |
+| `0x400012` | `0007` | record 6's next index |
+| `0x400013`-`0x400014` | `0080 0080` | record 7's two values |
+| `0x400015` | `0008` | record 7's next index |
+
+The `0000 0000 7fff` triple is the corroboration that record 6 is read correctly: three 16-bit values
+scaled by `2^-15` are `0`, `0` and `0.99997`, the identity of a rotation/scale triple, in the slot the
+disassembly puts them.
+
+Measured after the change (`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init`): the boot
+still reaches `0x800022B4` in 335,311,086 steps with 219 interrupts and `[0x80250034] = 0xDA`, and the
+walk now reports **`6 walk(s), 22 records`**, stopping at `index 0x8 at 0x400015` — one record further
+per walk than §70.5's 18. What record 8 (`0x2018A`) does is not ported: it reads three words
+(`0x400016`-`0x400018` = `0009 0000 0009`), selects a pointer pair from four constants
+(`0x24266`/`0x245C1`, `0x24235`/`0x24573`, `0x242A7`) out of bits 3-4 of the first, and takes the next
+index from the third, which here is `0x9`. The rest of the list is `003f 0003 46f9 0037 ... 003a ...`
+`003b`, so finishing it means records `0x08`, `0x09`, `0x3f`, `0x37`-`0x3b`.
+
+Checks: `verify-frame`, `verify-console`, `compare-frame` and `dsp-check` all exit 0.
