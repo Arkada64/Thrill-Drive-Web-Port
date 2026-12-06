@@ -39,10 +39,10 @@ machine's, not constructed. `node engine/m0.mjs --ready` releases the poll at `0
 **Working.** The full boot chain to the main loop at `0x800022B4`, and the loop itself with the board's
 per-frame interrupt (`M0_AFTER=<n>`, see *Running the main loop* below). The guest's CG send after
 entering it completes, since the mailbox answer is now the ported SHARC end handler's byte, so the frame
-handler commits a list every frame and the ported walk consumes it (22 records, stopped at index `0x8`;
-*The mailbox byte is now the SHARC's own* below). Not yet: a frame's own list - the display script at
-`0x803E5E2C` is never installed, so those lists carry the 2D init's records - and anything the game
-draws from them.
+handler commits a list every frame and the ported walk consumes it: 113 walks, 518 records, 79 tile
+records and 98,368 pixels (*The mailbox byte is now the SHARC's own* below). Not yet: a display script.
+The arm routine at `0x8007E2CC` runs once and installs nothing, so `0x803E5E2C` is untouched and the
+lists carry the producer's own prefix and tile records rather than a script's.
 
 `probe163` now measures the init's entry state from MAME (a fetch tap on `0x80002184`):
 `cr=48000F21 lr=80000820 r1=803FFFC0 r2=80247AA4 r6=80000004 r7=00000040`, every other GPR zero.
@@ -156,15 +156,19 @@ loop at `0x800022B4` - 335,311,086 steps and 219 interrupts.
 walk end - with its parity seeded to the tag's bit 7 when the loader hands over. That keeps the
 compare at `0x8000208C` zero, so the frame handler falls through to `0x80009050` and commits a list
 every frame (the fourth hit's `lr` is `0x80002094`), and the walk at `0x8000907C` runs it:
-`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init` reports `6 walk(s), 22 records`, each
-walk stopping at the first record index the port has no handler for - now `0x8`, at `0x400015` of the
-bank-1 list `0003 0100 00c0 0100 00c0 fe45 fe45 0005 ...`. Records 4-7 were ported from the dispatch
-table `probe231` dumped and from the handler code itself (`boot-handshake.md` §70.6), so the init's
-chain `3 -> 5 -> 4 -> 6 -> 7` is walked: `-32`/`-32668` for record 4 and the `0000 0000 7fff` triple
-for record 6 line up with the fields the disassembly reads. Tile records and pixels stay 0 and the
-display script is still empty (`base 0`): `0x803E5E2C` is untouched, so the lists carry the init's
-records rather than a frame's - and the frame lists `probe228` traced use only `0`, `1`, `2`, `3`,
-`0x42` and `0x62`, all of which are ported.
+`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init` now reports `113 walk(s), 518 records,
+79 tile records, 98368 pixels`: the guest commits a list every frame, the walk consumes it and the tile
+records reach the VRAM model. Getting there took two fixes. Records 4-7 came from the dispatch table
+`probe231` dumped and from the handler code itself (`boot-handshake.md` §70.6), so the init's chain
+`3 -> 5 -> 4 -> 6 -> 7` is walked (`-32`/`-32668` for record 4, the `0000 0000 7fff` triple for record
+6). The second was the double walk: a bank-flip write walked the other half a second time and its end
+handler toggled the SHARC's `ustat1` without the host receiving the byte, which desynchronised the
+mailbox and left the guest spinning in the frame writer's agreement loop (`§70.7`). Walks and commits
+are now 1:1 and no commit starts with the byte and the tag out of step. The display script is still
+empty (`base 0`, `armed set 0`): the arm routine at `0x8007E2CC` is reached once and installs nothing,
+so `0x803E5E2C` is untouched and the lists carry the producer's own prefix and tile records. A walk
+that comes round to the init's list still stops at record `0x8` (`0x400015`), which is a per-walk stop
+now, not the run's.
 
 **The exchange, measured over the whole run.**
 `probe195` taps lane 0, lane 3 and the shadow separately across the init; `probe196` keeps the lane taps

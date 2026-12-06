@@ -6834,3 +6834,66 @@ index from the third, which here is `0x9`. The rest of the list is `003f 0003 46
 `003b`, so finishing it means records `0x08`, `0x09`, `0x3f`, `0x37`-`0x3b`.
 
 Checks: `verify-frame`, `verify-console`, `compare-frame` and `dsp-check` all exit 0.
+
+## 70.7 The double walk: one list counted twice, and the spin it caused
+
+§70.6 ended with 22 records and a walk that stopped at index `0x8`. The run after it was stuck
+elsewhere: `0x8007E950` (the frame-time writer of the `0x5F`/`0x60` records) was entered once and never
+returned, and 3.5 M iterations of `bl 0x8000C30C` (the watchdog kick, `mftblo` + a 250000-tick gate)
+plus `bl 0x800090A8` (the `(byte ^ tag) & 0xC0` compare) followed. The first report of this blamed the
+mailbox parity; the measurement below corrects that.
+
+### The tag does not move at the walk
+
+`M0_DSPLOG` now prints the tag before *and* after each walk (`bus.logWalk`). Measured:
+
+```
+commit: byte 0x80 -> 0x0, tag 0x80 -> 0x80
+commit: byte 0x0 -> 0x80, tag 0x0 -> 0x0
+commit: byte 0x80 -> 0x0, tag 0x80 -> 0x80
+```
+
+So `0x8000907C` toggles the byte only; the guest's own tag toggle (`0x80006500`) lands later in the same
+commit, and at every commit **entry** the two already agree. The earlier reading - "byte and tag end
+opposite at every commit" - sampled the tag between the walk and that later toggle, which is a point
+inside the commit where they are meant to differ.
+
+### What was actually drifting
+
+`consumeDspList` walked the *other* bank on every write of the bank bit at `0x78000000`. That walk goes
+through `SharcApp.finish()`, which posts through `endHandler()` - so each of those walks toggled the
+SHARC's `ustat1` (bit 7) while the host never received the byte, because that path did not copy it into
+`cgSharcByte`. Two consequences, both measured: the walk count drifted (6 walks for 4 commits) and, once
+the next commit's walk refreshed `cgSharcByte` from a `ustat1` that had been toggled an extra time, the
+posted byte was one toggle away from the tag - exactly the `0x8007E968`/`0x8007E974` wait, which then
+never exits.
+
+The fix follows §70.5's own finding: the walk is one event, at the guest's commit tail (`0x8000907C`).
+The bank flip at `0x78000000` is the handover and now only moves `cgSharedBank`; `consumeDspList` is
+deleted. `cgParityMiss` counts commits that *start* with the byte and the tag out of step, so the
+invariant is checked instead of assumed.
+
+### Measured after the fix
+
+`M0_MAX=800000000 M0_AFTER=120000000 node engine/m0.mjs --init`:
+
+| | before | after |
+|---|---|---|
+| commits (`0x80009050`, `0x8000907C`) | 4 | **113** |
+| DSP walks | 6 | **113** (1:1 with commits) |
+| records / tile records / pixels | 22 / 0 / 0 | **518 / 79 / 98,368** |
+| commits starting out of step | - | **0** |
+| `0x8007E2CC` (display-script arm) | 0 | **1** |
+| display script base / armed set | `0x0` / `0x0` | `0x0` / `0x0` |
+
+So the guest leaves the `0x8007E974` spin (`0x8007E950` is entered twice and returns), commits a list
+every frame instead of four times in the whole run, and the DSP now consumes a *frame's* lists: 79 tile
+records and 98,368 pixels reach the VRAM model (zeros - the CG ROM is not in this repository). The arm
+routine at `0x8007E2CC` is reached once and installs nothing: the script block is still `base 0x0`,
+`armed set 0x0`, `sequence 0 0 0 0`, so the lists are the producer's own prefix and tile records, not a
+display script's.
+
+The boot is unchanged: `0x800022B4` in 335,311,086 steps, 219 interrupts, `[0x80250034] = 0xDA`. Walks
+still abort at record `0x08` when the init's list comes round again (`first error: sharc: index 0x8 at
+0x400015`), which is now a per-walk stop rather than the run's stop. Checks: `verify-frame`,
+`verify-console`, `compare-frame` and `dsp-check` all exit 0.

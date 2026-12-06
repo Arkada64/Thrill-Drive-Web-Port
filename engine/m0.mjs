@@ -177,6 +177,10 @@ const watched = new Map([
   [0x8007e928, 'frame producer: mailbox-agreement spin'],
   [0x8007e2cc, 'frame producer: display-script arm'],
   [0x8007e950, 'frame producer: record writer'],
+  [0x8007e968, 'record writer: first agreement check'],
+  [0x8007e9e0, 'record writer: check after the write'],
+  [0x8007e2d8, 'producer: arm routine vicinity'],
+  [0x8007e3e0, 'producer: second streamer copy'],
 ]);
 
 const hits = new Map();
@@ -327,6 +331,7 @@ console.log(`[m0] boot flag: [0x80247AA4]=0x${bootPtr.toString(16)} -> [0x${boot
 const ch = bus.read32(0x803e5e2c);
 console.log(`[m0] display script: base 0x${bus.read32(ch + 0xc).toString(16)}, id ${bus.read16(ch + 0xc4)}, record ${bus.read16(ch + 8)}, armed set 0x${bus.read32(ch + 0xf4).toString(16)}, sequence[0..3] ${[0,2,4,6].map((o) => bus.read16(ch + 0x14 + o).toString(16)).join(' ')}`);
 console.log(`[m0] DSP walk: ${bus.dspWalks} walk(s), ${bus.dspRecords} records, ${bus.dspTiles} tile records, ${bus.dspPixels} pixels${bus.dspWalkError ? `, first error: ${bus.dspWalkError}` : ''}`);
+console.log(`[m0] CG parity: ${bus.cgParityMiss} commit(s) started with the byte and the tag out of step`);
 console.log(`[m0] CG comm: ppc byte 0x${bus.cgPpcByte.toString(16)}, sharc byte 0x${bus.cgSharcByte.toString(16)}, dsp state 0x${bus.cgState.toString(16)}, shared bank ${bus.cgSharedBank}, dsp ${bus.cgDspReset ? 'held in reset' : 'released'}, irq lines ${bus.cgDspIrq0}/${bus.cgDspIrq1}, 3d ${bus.cgDsp3d ? 'enabled' : 'disabled'}`);
 console.log(`[m0] LAN board: ${bus.lanBytes} bytes uploaded, last byte 0x${bus.lanByte.toString(16)}, command 0x${bus.lanCommand.toString(16)}`);
 console.log(`[m0] unmapped reads: ${bus.top(bus.unmappedReads) || 'none'}`);

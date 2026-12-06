@@ -66,6 +66,9 @@ export class Bus {
     // an index this port has no handler for, not die inside a bus write.
     this.sharc = new SharcApp();
     this.dspWalks = 0;
+    /** Commits that started with the DSP's byte and the host's tag out of step (see
+     *  `consumeFrameList`): one walk and one tag toggle per commit keeps them equal. */
+    this.cgParityMiss = 0;
     this.dspRecords = 0;
     this.dspTiles = 0;
     this.dspPixels = 0;
@@ -210,6 +213,12 @@ export class Bus {
       console.log(`[m0] frame list at bank ${this.cgSharedBank}: ${w.join(' ')}`);
     }
     const before = this.cgSharcByte & 0xff;
+    const tagBefore = this.cgTagByte() & 0xff;
+    // One walk per commit and one tag toggle per commit (0x80006500) is what keeps the two in
+    // step, so a commit that starts with them disagreeing is a model error, counted rather than
+    // hidden. The comparison is at *entry*: inside the commit the tag toggles after 0x8000907C, so
+    // the pair is briefly out of step there by design.
+    if ((before & 0x80) !== (tagBefore & 0x80)) this.cgParityMiss += 1;
     try {
       const report = this.sharc.walk(view);
       this.dspWalks = this.sharc.walks;
@@ -218,7 +227,7 @@ export class Bus {
       this.dspPixels = this.sharc.pixelsCopied;
       this.dspLastEnd = report.end;
       this.cgSharcByte = this.sharc.sharcByte & 0xff;
-      if (process.env.M0_DSPLOG) this.logWalk('commit', before);
+      if (process.env.M0_DSPLOG) this.logWalk('commit', before, tagBefore);
     } catch (err) {
       if (!this.dspWalkError) this.dspWalkError = err.message;
       // A walk that stopped on an unported index still consumed the records before it; report that
@@ -231,51 +240,20 @@ export class Bus {
       // handler for, and the list ends in the same end handler. Without the post the byte would fall
       // a toggle behind the tag and every later frame's compare would fail.
       this.cgSharcByte = this.sharc.endHandler() & 0xff;
-      if (process.env.M0_DSPLOG) this.logWalk('commit (aborted)', before);
+      if (process.env.M0_DSPLOG) this.logWalk('commit (aborted)', before, tagBefore);
     }
   }
 
   /** `M0_DSPLOG`: which path walked the list, and the byte against the tag at that moment. The
    *  frame producer's agreement loop (`0x8007E950`) only exits when they match, so a walk that
    *  advances one and not the other is visible here first. */
-  logWalk(src, before) {
+  logWalk(src, before, tagBefore) {
     console.log(
       `[m0] walk ${src}: byte 0x${before.toString(16)} -> 0x${(this.cgSharcByte & 0xff).toString(16)},` +
-      ` tag 0x${(this.cgTagByte() & 0xff).toString(16)}`,
+      ` tag 0x${(tagBefore ?? 0).toString(16)} -> 0x${(this.cgTagByte() & 0xff).toString(16)}`,
     );
   }
 
-  consumeDspList(bank) {
-    // Only after the guest has entered its frame loop: before that, 0x78000000 carries the
-    // program the host stages for the loader (probe227 traces `I1` walking it from 0x400000), and
-    // its first word is program data, not a record index.
-    if (!(this.cgFrames > 0)) return;
-    const half = (bank ^ 1) * 0x10000;
-    const first = (this.shared[half] << 8) | this.shared[half + 1];
-    if (first === 0) return; // nothing was written there
-    const view = this.shared.subarray(half, half + 0x10000);
-    if (process.env.M0_DSPDUMP && !this.dspDumped) {
-      this.dspDumped = true;
-      const w = [];
-      for (let i = 0; i < 0x40; i += 1) w.push(((view[i * 2] << 8) | view[i * 2 + 1]).toString(16).padStart(4, '0'));
-      console.log(`[m0] DSP list at bank ${bank ^ 1}: ${w.join(' ')}`);
-    }
-    if (process.env.M0_DSPLOG) this.logWalk(`bank write -> bank ${bank ^ 1}`, this.cgSharcByte & 0xff);
-    try {
-      const report = this.sharc.walk(view);
-      this.dspWalks = this.sharc.walks;
-      this.dspRecords = this.sharc.records;
-      this.dspTiles = this.sharc.tileRecords;
-      this.dspPixels = this.sharc.pixelsCopied;
-      this.dspLastEnd = report.end;
-    } catch (err) {
-      if (!this.dspWalkError) this.dspWalkError = err.message;
-      this.dspWalks = this.sharc.walks;
-      this.dspRecords = this.sharc.records;
-      this.dspTiles = this.sharc.tileRecords;
-      this.dspPixels = this.sharc.pixelsCopied;
-    }
-  }
 
   // The channel's tag byte, `[[r2+8]+0x24]`, which the app-era answer's bit 7 takes and `0x8000466C`
   // compares it against. r2 is the fixed SDA base 0x80247AA4 (the word the image holds at 0x8000001C,
@@ -565,7 +543,10 @@ export class Bus {
       // the guest wakes the DSP (0x33 = assert IRQ0 around the mailbox byte, 0x31 = release it), the 3D flag
       // is konppc's output_3d_enabled(), and `dsp ... released` is this same bit 4.
       if (off === 0) {
-        if ((v & 1) !== this.cgSharedBank) this.consumeDspList(v & 1);
+        // The bank flip is the handover, not a second walk: the guest finishes the list at
+        // `0x80009050`'s tail and the DSP consumes it there (`consumeFrameList`, at `0x8000907C`).
+        // Walking the same half again on this write counted one list twice - measured as 6 walks for
+        // 4 commits - and the walk count is what the summary reports, so the flip only moves the bank.
         this.cgSharedBank = v & 1;
         this.cgDspIrq0 = (v >> 1) & 1;
         this.cgDspIrq1 = (v >> 2) & 1;
