@@ -5623,9 +5623,10 @@ words over `0x20000`-`0x2FFFF`), disassembled with
 `unidasm -arch sharc -basepc 0x20000 -norawbytes`, and `tools/mame0289/dsp-map.py`, which
 walks control flow from the bootstrap entry, the 4-word vector slots and the code
 addresses in the dispatch table, then reports every instruction that touches one of the
-DSP's windows. Measured sizes: the table at `0x28283` has **512 entries, 282 in
-`0x20040`-`0x2FFFF`, 180 distinct handler starts**; the walk reaches **17,623 of 65,536
-words**, in **124 ranges of 8 or more words (17,493 words)**. The long straight runs at
+DSP's windows. Measured sizes: the block at `0x28283` scanned 512 words, **281 of them with
+an address in `0x20040`-`0x2FFFF` and 180 distinct handler starts** - of which only entries
+`0x00`-`0x110` are the dispatch table, the rest being data (67.2, probe228); the walk
+reaches **17,623 of 65,536 words**, in **124 ranges of 8 or more words (17,493 words)**. The long straight runs at
 `0x25558`-`0x28005` decode as `??? (COMPUTE)` filler - the walk enters one of them through
 a table entry - and are not code; nothing below is taken from them.
 
@@ -5640,19 +5641,62 @@ a table entry - and are not code; nothing below is taken from them.
 | `0x20093`-`0x20095` | toggles USTAT1 bit 7 (`BIT TOGGLE USTAT1 0x80`), stores USTAT1 to `0x3400000` and loops on `0x20092`: this is the mailbox byte the PPC's poll reads (§12), not a host write |
 | `0x20096`-`0x20098` | `RTI`, then `JUMP 0x20098`: posts `0x14` to `0x3400001` and raises `IRPTL` bit 17 |
 
-Eight of the 282 in-range table entries do not point at code: they land in the zeroed
-buffers at `0x29DF0`/`0x29E02`/`0x29E0B`, and one at `0x25558` (the filler block). Either
-those buffers receive generated code later, or not every entry is an address.
+The in-range values past index `0x110` - `0x29DF0`, `0x29E02`, `0x29E0B`, `0x25558` and the
+rest - are not broken entries: from `0x111` the block holds 32-bit data (`0x00000006`,
+`0x00000001`, `0x02480022`, `0x000083A3`, `0x00029DF0`, `0x00020000`), which handlers read
+with the same `DM(0x28283, I0)` form. Only entries `0x00`-`0x110` are handler addresses
+(probe228, 67.2).
 
-### 67.2 The dispatcher
+### 67.2 The dispatcher, measured (probe228)
 
-Every handler ends with `I14 = DM(0x00028283, I0)` and `JUMP (M8, I14)` (the 13 such sites
-are listed by `dsp-map.py`). `I0` is taken from the packet just read out of shared RAM:
-`0x20815` does `I0 = I1` after filling `I1` from `0x2480200`/`0x2480400`, and `0x2081C`
-does `I0 = R14` where `R14` came from `DM(I4, M1)` at `0x2080B`. **Inference, not
-measured:** the dispatcher indexes the table with that value and jumps where it points, so
-the host selects the next step through the packet. What is not established is exactly
-which field of a 48-bit entry reaches the 32-bit `I14`.
+`dsp-map.py` lists 13 instructions of the form `I14 = DM(0x00028283, I0)` and 381 sites
+with `JUMP (M8, I14)`. probe228 sampled `:dsp1`'s register file every frame over 480-630
+and traced it over frames 605-620, which settles what they do:
+
+- the index is loaded into `I0` from the packet immediately before the read:
+  `0x2081C: I0 = R14`, with `R14` read at `0x2080B: R14 = DM(I4, M1)`, and
+  `0x20CDA: I0 = R3`, with `R3` read at `0x20CD9`. `I0` is reused all over the program as
+  a data pointer, so its value at a frame boundary (`0x02480058`, `0x026xxxxx`,
+  `0x00400002`) says nothing about the dispatch;
+- at the read, the 32-bit destination receives bits **47..16** of the 48-bit word at
+  `0x28283 + I0`. The idle leftover is `I14 = 0x000200AA`, and entry `#0x00` (`0x28283`)
+  is `0x000200AA42A2`; the sample at `PC = 0x20815`, inside handler `0x207F6` at frames
+  609-614, is `I14 = 0x000207F6` with `R14 = 0x42`, and entry `#0x42` (`0x282C5`) is
+  `0x000207F64311`;
+- the jump is a delayed branch with **two** delay slots: the trace shows
+  `0x2011F: JUMP (M8, I14) (DB)`, then `0x20120`, `0x20121`, and only then the target;
+- over frames 605-620 the trace holds **141 dispatches at 6 sites, and every one lands on
+  the high word of a table entry - 141 of 141 resolve to a unique index**:
+
+| site | target | dispatches | entry |
+|---|---|---|---|
+| `0x20822` | `0x207F6` | 78 | `#0x42` |
+| `0x20CDE` | `0x20CBF` | 45 | `#0x62` |
+| `0x200A7` | `0x20122` | 4 | `#0x02` |
+| `0x20127` | `0x2012A` | 4 | `#0x03` |
+| `0x2015F` | `0x2010F` | 4 | `#0x01` |
+| `0x2011F` | `0x200AA`, `0x20CBF`, `0x207F6` | 2, 1, 1 | `#0x00`, `#0x62`, `#0x42` |
+| `0x20CDE` | `0x200AA` | 1 | `#0x00` |
+| `0x20822` | `0x200AA` | 1 | `#0x00` |
+
+One site (`0x2011F`) takes three different targets inside the same window, so the read is
+dynamic and the index really does come from the packet.
+
+So §67's inference is confirmed, with two corrections. The address sits in bits 47..16 - a
+32-bit high half, the `PX2` half of a 48-bit word - not 39..16, and the block is not a
+512-entry table: **entries `0x00`-`0x110` (273) hold handler addresses and everything from
+`0x111` is 32-bit data** that handlers read with the same indexed form
+(`0x20CCD: R2 = DM(0x000282EF, I0)`, base `0x28283` + `0x6C`). The low 16 bits of a
+dispatch entry (`0x42A2` at `#0x00`, `0x4311` at `#0x42`, `0xC257`, `0xC419`, `0x3BD6`,
+`0xC425`) are not touched by the jump and do not match the target's first instruction word;
+what they are is not established.
+
+What is also not established: `I0` at the dispatch instruction itself was never sampled - a
+frame boundary rarely lands there - so the index is established from the packet word that
+loads it (`R14 = 0x42` three instructions before one dispatch) and from the recovered entry
+index agreeing, 141 times through the trace. `bpset` and `-debugscript` do not fire on this
+build (probe161; a `bpset` whose action saves a state left no file), so the register file is
+only readable at frame boundaries.
 
 ### 67.3 The synchronisation helper at `0x200D6`
 
@@ -5768,7 +5812,7 @@ mask.
   register (`I0 = R14`) is invisible and shows up as the last immediate seen in that
   register - the rows whose "base" is `0x2480053` at a dispatch site are that artifact, not
   reads of `0x2480053`.
-- 8 of the 282 table entries point at buffers, and 3 aperture writes (`0x24A2F`,
+- the block after entry `0x110` is data, not dispatch entries; 3 aperture writes (`0x24A2F`,
   `0x24ACE`, `0x24AF2`) lie outside the reached set.
 - Re-derive with `tools/mame0289/dsp-map.py` (commands in its docstring); the dump and the
   disassembly text stay local.
